@@ -77,6 +77,8 @@ class WebSocketHook(AgentHook):
         """任务开始 - 打开日志窗口并推送日志"""
         self._current_task_id = task_id
         
+        logger.info(f"[🐍 Hook] 🚀 on_task_start: id={task_id[:8]}, prompt={prompt[:50]}...")
+        
         # ⭐ 打开 3D 场景日志窗口
         await self._ws_manager.broadcast_scene_log_show(
             position="top-right",
@@ -94,6 +96,8 @@ class WebSocketHook(AgentHook):
 
     async def on_task_complete(self, task_id: str, result: TaskResult) -> None:
         """任务完成 - 推送日志、HTML 面板，然后关闭日志窗口"""
+        logger.info(f"[🐍 Hook] 🏁 on_task_complete: id={task_id[:8]}, success={result.success}, turns={result.num_turns}, duration={result.duration_ms:.0f}ms")
+        
         if result.success:
             await self._ws_manager.broadcast_log_entry(
                 level="info",
@@ -127,6 +131,7 @@ class WebSocketHook(AgentHook):
 
     async def on_thinking(self, thinking: str) -> None:
         """思考过程 - 推送日志"""
+        logger.info(f"[🐍 Hook] 💭 on_thinking: {thinking[:80]}...")
         await self._ws_manager.broadcast_log_entry(
             level="debug",
             message=f"Thinking: {thinking[:100]}...",
@@ -136,6 +141,7 @@ class WebSocketHook(AgentHook):
 
     async def on_text(self, text: str) -> None:
         """文本输出 - 推送日志"""
+        logger.info(f"[🐍 Hook] 💬 on_text: {text[:80]}...")
         await self._ws_manager.broadcast_log_entry(
             level="info",
             message=f"Output: {text[:200]}",
@@ -162,6 +168,8 @@ class WebSocketHook(AgentHook):
         Returns:
             bool: True 批准，False 拒绝
         """
+        logger.info(f"[🐍 Hook] 🔧 on_tool_use: {tool_name}, auto_approve={self._auto_approve_tools}")
+        
         # ⭐ 自动批准模式：跳过审批流程
         if self._auto_approve_tools:
             logger.info(
@@ -176,6 +184,8 @@ class WebSocketHook(AgentHook):
         # 创建等待 Future
         future: asyncio.Future = asyncio.get_event_loop().create_future()
         self._pending_approvals[approval_id] = future
+
+        logger.info(f"[🐍 Hook] 📤 发送审批请求到前端: {tool_name}")
 
         # 发送审批请求
         await self._ws_manager.broadcast_approval_request(
@@ -204,14 +214,12 @@ class WebSocketHook(AgentHook):
                 timeout=self._approval_timeout / 1000.0,
             )
             logger.info(
-                f"[WebSocketHook] 审批结果: approval_id={approval_id}, "
-                f"approved={approved}"
+                f"[🐍 Hook] ✅ 审批结果: {tool_name}, approved={approved}"
             )
             return approved
         except asyncio.TimeoutError:
             logger.warning(
-                f"[WebSocketHook] 审批超时: approval_id={approval_id}, "
-                f"tool={tool_name}，自动拒绝"
+                f"[🐍 Hook] ⏰ 审批超时: {tool_name}，自动拒绝"
             )
             # 发送取消通知
             await self._ws_manager.broadcast_approval_cancel(
@@ -229,6 +237,7 @@ class WebSocketHook(AgentHook):
     ) -> None:
         """工具调用结果 - 推送日志"""
         result_str = str(tool_result)[:200]
+        logger.info(f"[🐍 Hook] 📋 on_tool_result: {tool_name} -> {result_str[:80]}...")
         await self._ws_manager.broadcast_log_entry(
             level="info",
             message=f"Tool Result: {tool_name} -> {result_str}",
@@ -244,6 +253,7 @@ class WebSocketHook(AgentHook):
 
     async def on_error(self, task_id: str, error: str) -> None:
         """任务错误 - 推送日志"""
+        logger.error(f"[🐍 Hook] ❌ on_error: {task_id[:8]}... - {error[:100]}")
         await self._ws_manager.broadcast_log_entry(
             level="error",
             message=f"任务错误: {task_id[:8]}... - {error}",

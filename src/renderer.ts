@@ -1,16 +1,19 @@
-// 类型声明
-declare global {
-  interface Window {
-    electronAPI: {
-      getConfig: () => Promise<any>;
-      setConfig: (config: any) => Promise<any>;
-      toggleWindow: () => Promise<void>;
-    };
-  }
-}
+/**
+ * 前端渲染器
+ *
+ * 接入 WebSocket，处理完整的消息流程：
+ * - 用户发送 → task:submit
+ * - 后端过程 → log:entry → 单行覆写过程状态
+ * - 后端审批 → approval:request → 审批按钮
+ * - 后端结果 → task:result → 最终气泡
+ */
 
-// DOM 元素
+import { wsClient } from './ws-client.js';
+
+// ===== DOM 元素 =====
 const messagesContainer = document.getElementById('messages')!;
+const processZone = document.getElementById('process-zone')!;
+const wsIndicator = document.getElementById('ws-indicator')!;
 const messageInput = document.getElementById('message-input') as HTMLTextAreaElement;
 const sendBtn = document.getElementById('send-btn')!;
 const uploadBtn = document.getElementById('upload-btn')!;
@@ -22,21 +25,32 @@ const settingsPanel = document.getElementById('settings-panel')!;
 const closeSettingsBtn = document.getElementById('close-settings-btn')!;
 const minimizeBtn = document.getElementById('minimize-btn')!;
 
-// 状态
+// ===== 状态 =====
 let uploadedFiles: File[] = [];
-let messages: Array<{ role: 'user' | 'assistant'; content: string; files?: string[] }> = [];
+let currentStatusLine: HTMLElement | null = null;   // 当前过程状态行
+let currentApprovalBar: HTMLElement | null = null;  // 当前审批栏
 
-// 初始化
-async function init() {
-  // 设置事件监听
+// ===== 初始化 =====
+function init(): void {
   setupEventListeners();
-  
-  // 加载保存的消息
-  loadMessages();
+  bindWsStatus();
+  wsClient.connect();
 }
 
-// 设置事件监听
-function setupEventListeners() {
+/** 绑定 WS 状态到标题栏指示灯 */
+function bindWsStatus(): void {
+  wsClient.onStatusChange((status) => {
+    wsIndicator.className = 'ws-indicator ' + status;
+    wsIndicator.title = {
+      connecting: 'WebSocket 连接中...',
+      connected: 'WebSocket 已连接',
+      error: 'WebSocket 断开',
+    }[status];
+  });
+}
+
+// ===== 事件监听 =====
+function setupEventListeners(): void {
   // 发送消息
   sendBtn.addEventListener('click', sendMessage);
   messageInput.addEventListener('keydown', (e) => {
@@ -45,68 +59,67 @@ function setupEventListeners() {
       sendMessage();
     }
   });
-  
+
   // 自动调整输入框高度
   messageInput.addEventListener('input', () => {
     messageInput.style.height = 'auto';
     messageInput.style.height = Math.min(messageInput.scrollHeight, 120) + 'px';
   });
-  
-  // 上传文件按钮
+
+  // 上传文件
   uploadBtn.addEventListener('click', () => fileInput.click());
   fileInput.addEventListener('change', handleFileSelect);
-  
-  // 拖拽上传
+
+  // 拖拽
   document.addEventListener('dragover', (e) => {
     e.preventDefault();
     dropZone.classList.add('active');
   });
-  
   document.addEventListener('dragleave', (e) => {
-    if (e.relatedTarget === null) {
-      dropZone.classList.remove('active');
-    }
+    if (e.relatedTarget === null) dropZone.classList.remove('active');
   });
-  
   document.addEventListener('drop', (e) => {
     e.preventDefault();
     dropZone.classList.remove('active');
     handleFileDrop(e);
   });
-  
+
   // 设置面板
-  settingsBtn.addEventListener('click', () => {
-    settingsPanel.classList.add('open');
-  });
-  
-  closeSettingsBtn.addEventListener('click', () => {
-    settingsPanel.classList.remove('open');
-  });
-  
-  // 最小化按钮
+  settingsBtn.addEventListener('click', () => settingsPanel.classList.add('open'));
+  closeSettingsBtn.addEventListener('click', () => settingsPanel.classList.remove('open'));
   minimizeBtn.addEventListener('click', () => {
-    window.electronAPI.toggleWindow();
+    window.electronAPI?.toggleWindow();
   });
 }
 
-// 发送消息
-function sendMessage() {
+// ===== 消息发送 =====
+function sendMessage(): void {
   const content = messageInput.value.trim();
   if (!content && uploadedFiles.length === 0) return;
-  
+
   // 移除欢迎消息
-  const welcome = messagesContainer.querySelector('.welcome');
-  if (welcome) welcome.remove();
-  
-  // 创建用户消息
-  const fileNames = uploadedFiles.map(f => f.name);
-  addMessage('user', content, fileNames);
-  
-  // 模拟 AI 回复（实际使用时替换为真实 API 调用）
-  setTimeout(() => {
-    addMessage('assistant', '收到你的消息！这是一个演示回复。实际使用时，这里会调用 AI API 进行响应。');
-  }, 500);
-  
+  removeWelcome();
+
+  // 1. 创建用户气泡
+  addUserBubble(content, uploadedFiles.map(f => f.name));
+
+  // 2. 显示过程状态行
+  showStatus('⏳ 正在启动...');
+
+  // 3. 通过 WebSocket 发送任务
+  console.log('[App] 发送任务:', content);
+  const sent = wsClient.send('task:submit', {
+    prompt: content,
+    session_id: null,
+    continue_session: false,
+    metadata: {},
+  });
+
+  if (!sent) {
+    console.error('[App] ❌ WS 未连接，消息未发送！');
+    showStatus('❌ 未连接到后端，请检查后端是否运行');
+  }
+
   // 清空输入
   messageInput.value = '';
   messageInput.style.height = 'auto';
@@ -114,152 +127,302 @@ function sendMessage() {
   renderUploadedFiles();
 }
 
-// 添加消息到界面
-function addMessage(role: 'user' | 'assistant', content: string, files?: string[]) {
-  const messageDiv = document.createElement('div');
-  messageDiv.className = `message ${role}`;
-  
+// ===== 气泡管理 =====
+function addUserBubble(text: string, files?: string[]): HTMLElement {
+  const div = document.createElement('div');
+  div.className = 'message user';
+
   const avatar = document.createElement('div');
   avatar.className = 'message-avatar';
-  avatar.textContent = role === 'user' ? '👤' : '🤖';
-  
-  const messageContent = document.createElement('div');
-  messageContent.className = 'message-content';
-  
-  // 添加文件附件显示
+  avatar.textContent = '👤';
+
+  const contentDiv = document.createElement('div');
+  contentDiv.className = 'message-content';
+
   if (files && files.length > 0) {
-    files.forEach(fileName => {
-      const fileAttachment = document.createElement('div');
-      fileAttachment.className = 'file-attachment';
-      fileAttachment.innerHTML = `<span class="file-icon">📄</span><span>${fileName}</span>`;
-      messageContent.appendChild(fileAttachment);
+    files.forEach(name => {
+      const att = document.createElement('div');
+      att.className = 'file-attachment';
+      att.innerHTML = `<span class="file-icon">📄</span><span>${name}</span>`;
+      contentDiv.appendChild(att);
     });
   }
-  
-  // 添加文本内容
-  if (content) {
-    const textContent = document.createElement('div');
-    textContent.textContent = content;
-    messageContent.appendChild(textContent);
+
+  if (text) {
+    const p = document.createElement('div');
+    p.textContent = text;
+    contentDiv.appendChild(p);
   }
-  
-  messageDiv.appendChild(avatar);
-  messageDiv.appendChild(messageContent);
-  messagesContainer.appendChild(messageDiv);
-  
-  // 滚动到底部
-  messagesContainer.scrollTop = messagesContainer.scrollHeight;
-  
-  // 保存消息
-  messages.push({ role, content, files });
-  saveMessages();
+
+  div.appendChild(avatar);
+  div.appendChild(contentDiv);
+  messagesContainer.appendChild(div);
+  scrollToBottom();
+
+  return div;
 }
 
-// 处理文件选择
-function handleFileSelect() {
+function addAssistantBubble(text: string): HTMLElement {
+  const div = document.createElement('div');
+  div.className = 'message assistant';
+
+  const avatar = document.createElement('div');
+  avatar.className = 'message-avatar';
+  avatar.textContent = '🤖';
+
+  const contentDiv = document.createElement('div');
+  contentDiv.className = 'message-content';
+
+  const p = document.createElement('div');
+  p.textContent = text;
+  contentDiv.appendChild(p);
+
+  div.appendChild(avatar);
+  div.appendChild(contentDiv);
+  messagesContainer.appendChild(div);
+  scrollToBottom();
+
+  return div;
+}
+
+// ===== 过程状态行 =====
+function showStatus(text: string): void {
+  removeApprovalBar();
+
+  if (!currentStatusLine) {
+    currentStatusLine = document.createElement('div');
+    currentStatusLine.className = 'status-line';
+    processZone.appendChild(currentStatusLine);
+  }
+
+  currentStatusLine.innerHTML = `<span class="status-text">${text}</span>`;
+}
+
+function hideStatus(): void {
+  if (currentStatusLine) {
+    currentStatusLine.remove();
+    currentStatusLine = null;
+  }
+}
+
+// ===== 审批栏 =====
+function showApprovalBar(data: Record<string, unknown>): void {
+  hideStatus();
+
+  const id = data.id as string;
+  const title = (data.title as string) || '工具调用确认';
+  const content = (data.content as string) || '';
+  const metadata = (data.metadata as Record<string, unknown>) || {};
+  const toolName = (metadata.tool_name as string) || '';
+
+  if (currentApprovalBar) {
+    currentApprovalBar.remove();
+  }
+
+  currentApprovalBar = document.createElement('div');
+  currentApprovalBar.className = 'approval-bar';
+  currentApprovalBar.innerHTML = `
+    <div class="approval-header">⚠️ ${escapeHtml(title)}</div>
+    <div class="approval-tool">工具: <strong>${escapeHtml(toolName)}</strong></div>
+    <div class="approval-detail">${escapeHtml(content)}</div>
+    <div class="approval-actions">
+      <button class="approval-btn approve" data-id="${escapeHtml(id)}" data-approved="true">✅ 批准</button>
+      <button class="approval-btn reject" data-id="${escapeHtml(id)}" data-approved="false">❌ 拒绝</button>
+    </div>
+  `;
+
+  processZone.appendChild(currentApprovalBar);
+
+  // 绑定按钮事件
+  currentApprovalBar.querySelector('.approve')?.addEventListener('click', () => {
+    wsClient.send('approval:response', { id, approved: true });
+    removeApprovalBar();
+    showStatus('⏳ 继续执行...');
+  });
+
+  currentApprovalBar.querySelector('.reject')?.addEventListener('click', () => {
+    wsClient.send('approval:response', { id, approved: false });
+    removeApprovalBar();
+    hideStatus();
+    addAssistantBubble('⛔ 工具调用已被拒绝。');
+  });
+}
+
+function removeApprovalBar(): void {
+  if (currentApprovalBar) {
+    currentApprovalBar.remove();
+    currentApprovalBar = null;
+  }
+}
+
+// ===== 消息处理器注册 =====
+function registerMessageHandlers(): void {
+  // 过程日志 → 更新状态行
+  wsClient.on('log:entry', (data) => {
+    const message = (data.message as string) || '';
+    const text = formatLogMessage(message);
+    showStatus(text);
+  });
+
+  // 审批请求 → 显示审批栏
+  wsClient.on('approval:request', (data) => {
+    showApprovalBar(data);
+  });
+
+  // 审批取消（后端超时）
+  wsClient.on('approval:cancel', () => {
+    removeApprovalBar();
+    showStatus('⏳ 继续执行...');
+  });
+
+  // 任务结果 → 隐藏过程，显示最终气泡
+  wsClient.on('task:result', (data) => {
+    hideStatus();
+    removeApprovalBar();
+
+    if (data.success) {
+      const content = (data.content as string) || '';
+      const duration = data.duration_ms as number || 0;
+      if (content) {
+        const bubble = addAssistantBubble(content);
+        // 追加耗时小标
+        if (duration > 0) {
+          const meta = document.createElement('div');
+          meta.className = 'bubble-meta';
+          meta.textContent = `⏱ ${(duration / 1000).toFixed(1)}s`;
+          bubble.querySelector('.message-content')?.appendChild(meta);
+        }
+      }
+    } else {
+      const error = (data.error as string) || '未知错误';
+      addAssistantBubble(`❌ 执行失败: ${error}`);
+    }
+  });
+
+  // HTML 面板（后续扩展）
+  wsClient.on('html:show', (data) => {
+    const html = (data.html as string) || '';
+    if (html) {
+      const div = document.createElement('div');
+      div.className = 'message assistant';
+      div.innerHTML = `
+        <div class="message-avatar">🤖</div>
+        <div class="message-content html-panel">${html}</div>
+      `;
+      messagesContainer.appendChild(div);
+      scrollToBottom();
+    }
+  });
+
+  // 系统状态
+  wsClient.on('system:status', (data) => {
+    const status = data.status as string;
+    console.log('[App] 系统状态:', status);
+    if (status === 'connected') {
+      removeWelcome();
+    }
+  });
+
+  // 系统错误
+  wsClient.on('system:error', (data) => {
+    hideStatus();
+    removeApprovalBar();
+    const error = (data.error as string) || '系统错误';
+    addAssistantBubble(`⚠️ 系统错误: ${error}`);
+  });
+}
+
+// ===== 工具函数 =====
+
+/**
+ * 将后端 log message 转换为自然的过程描述
+ */
+function formatLogMessage(msg: string): string {
+  if (!msg) return '⏳ 处理中...';
+
+  const lower = msg.toLowerCase();
+
+  if (lower.startsWith('thinking') || lower.startsWith('thinking:')) {
+    return '🤔 正在思考...';
+  }
+  if (lower.startsWith('output') || lower.startsWith('output:')) {
+    const text = msg.replace(/^output:?\s*/i, '').slice(0, 50);
+    return `💬 ${text}${msg.length > 50 ? '...' : ''}`;
+  }
+  if (lower.startsWith('tool result') || lower.startsWith('tool result:')) {
+    const text = msg.replace(/^tool result:?\s*/i, '').slice(0, 40);
+    return `📋 ${text}${msg.length > 40 ? '...' : ''}`;
+  }
+  if (lower.includes('任务开始')) {
+    return '🚀 正在启动...';
+  }
+  if (lower.includes('任务完成') || lower.includes('执行完成')) {
+    return '✅ 完成！';
+  }
+  if (lower.includes('任务失败') || lower.includes('任务错误')) {
+    return '❌ 执行出错...';
+  }
+  if (lower.includes('错误') || lower.includes('error')) {
+    return '⚠️ 处理中...';
+  }
+
+  // 默认直接截取显示
+  return `⏳ ${msg.slice(0, 40)}${msg.length > 40 ? '...' : ''}`;
+}
+
+function escapeHtml(str: string): string {
+  const div = document.createElement('div');
+  div.textContent = str;
+  return div.innerHTML;
+}
+
+function removeWelcome(): void {
+  const welcome = messagesContainer.querySelector('.welcome');
+  if (welcome) welcome.remove();
+}
+
+function scrollToBottom(): void {
+  messagesContainer.scrollTop = messagesContainer.scrollHeight;
+}
+
+// ===== 文件处理 =====
+function handleFileSelect(): void {
   const files = Array.from(fileInput.files || []);
   addFiles(files);
   fileInput.value = '';
 }
 
-// 处理文件拖拽
-function handleFileDrop(e: DragEvent) {
+function handleFileDrop(e: DragEvent): void {
   const files = Array.from(e.dataTransfer?.files || []);
   addFiles(files);
 }
 
-// 添加文件
-function addFiles(files: File[]) {
+function addFiles(files: File[]): void {
   uploadedFiles.push(...files);
   renderUploadedFiles();
 }
 
-// 渲染已上传文件列表
-function renderUploadedFiles() {
+function renderUploadedFiles(): void {
   uploadFilesContainer.innerHTML = '';
-  
   uploadedFiles.forEach((file, index) => {
-    const fileDiv = document.createElement('div');
-    fileDiv.className = 'upload-file';
-    fileDiv.innerHTML = `
+    const div = document.createElement('div');
+    div.className = 'upload-file';
+    div.innerHTML = `
       <span>📄</span>
       <span>${file.name}</span>
       <span class="remove-file" data-index="${index}">✕</span>
     `;
-    uploadFilesContainer.appendChild(fileDiv);
+    uploadFilesContainer.appendChild(div);
   });
-  
-  // 绑定删除事件
   uploadFilesContainer.querySelectorAll('.remove-file').forEach(btn => {
     btn.addEventListener('click', (e) => {
-      const index = parseInt((e.target as HTMLElement).dataset.index || '0');
-      uploadedFiles.splice(index, 1);
+      const idx = parseInt((e.target as HTMLElement).dataset.index || '0');
+      uploadedFiles.splice(idx, 1);
       renderUploadedFiles();
     });
   });
 }
 
-// 保存消息到 localStorage
-function saveMessages() {
-  try {
-    localStorage.setItem('ai-chat-messages', JSON.stringify(messages));
-  } catch (e) {
-    console.error('保存消息失败:', e);
-  }
-}
-
-// 加载消息
-function loadMessages() {
-  try {
-    const saved = localStorage.getItem('ai-chat-messages');
-    if (saved) {
-      messages = JSON.parse(saved);
-      // 渲染消息
-      if (messages.length > 0) {
-        const welcome = messagesContainer.querySelector('.welcome');
-        if (welcome) welcome.remove();
-        
-        messages.forEach(msg => {
-          addMessageToUI(msg.role, msg.content, msg.files);
-        });
-      }
-    }
-  } catch (e) {
-    console.error('加载消息失败:', e);
-  }
-}
-
-// 仅添加到 UI，不保存
-function addMessageToUI(role: 'user' | 'assistant', content: string, files?: string[]) {
-  const messageDiv = document.createElement('div');
-  messageDiv.className = `message ${role}`;
-  
-  const avatar = document.createElement('div');
-  avatar.className = 'message-avatar';
-  avatar.textContent = role === 'user' ? '👤' : '🤖';
-  
-  const messageContent = document.createElement('div');
-  messageContent.className = 'message-content';
-  
-  if (files && files.length > 0) {
-    files.forEach(fileName => {
-      const fileAttachment = document.createElement('div');
-      fileAttachment.className = 'file-attachment';
-      fileAttachment.innerHTML = `<span class="file-icon">📄</span><span>${fileName}</span>`;
-      messageContent.appendChild(fileAttachment);
-    });
-  }
-  
-  if (content) {
-    const textContent = document.createElement('div');
-    textContent.textContent = content;
-    messageContent.appendChild(textContent);
-  }
-  
-  messageDiv.appendChild(avatar);
-  messageDiv.appendChild(messageContent);
-  messagesContainer.appendChild(messageDiv);
-}
-
-// 初始化应用
+// ===== 启动 =====
+registerMessageHandlers();
 init();

@@ -28,16 +28,32 @@ function findPython(): { cmd: string; args: string[]; cwd: string } {
   // 使用 python -m backend.main 以支持相对导入
   const moduleArgs = ['-m', 'backend.main'];
 
-  // 1. venv (Windows)
-  const venvPythonWin = path.join(backendDir, '.venv', 'Scripts', 'python.exe');
-  if (process.platform === 'win32' && fs.existsSync(venvPythonWin)) {
-    return { cmd: venvPythonWin, args: moduleArgs, cwd: projectDir };
+  // 1. venv - .venv (Windows)
+  const venvPythonWin1 = path.join(backendDir, '.venv', 'Scripts', 'python.exe');
+  if (process.platform === 'win32' && fs.existsSync(venvPythonWin1)) {
+    console.log(`[Main] Using venv python: ${venvPythonWin1}`);
+    return { cmd: venvPythonWin1, args: moduleArgs, cwd: projectDir };
   }
 
-  // 2. venv (Unix)
-  const venvPythonUnix = path.join(backendDir, '.venv', 'bin', 'python');
-  if (fs.existsSync(venvPythonUnix)) {
-    return { cmd: venvPythonUnix, args: moduleArgs, cwd: projectDir };
+  // 2. venv - venv (Windows)
+  const venvPythonWin2 = path.join(backendDir, 'venv', 'Scripts', 'python.exe');
+  if (process.platform === 'win32' && fs.existsSync(venvPythonWin2)) {
+    console.log(`[Main] Using venv python: ${venvPythonWin2}`);
+    return { cmd: venvPythonWin2, args: moduleArgs, cwd: projectDir };
+  }
+
+  // 3. venv - .venv (Unix)
+  const venvPythonUnix1 = path.join(backendDir, '.venv', 'bin', 'python');
+  if (fs.existsSync(venvPythonUnix1)) {
+    console.log(`[Main] Using venv python: ${venvPythonUnix1}`);
+    return { cmd: venvPythonUnix1, args: moduleArgs, cwd: projectDir };
+  }
+
+  // 4. venv - venv (Unix)
+  const venvPythonUnix2 = path.join(backendDir, 'venv', 'bin', 'python');
+  if (fs.existsSync(venvPythonUnix2)) {
+    console.log(`[Main] Using venv python: ${venvPythonUnix2}`);
+    return { cmd: venvPythonUnix2, args: moduleArgs, cwd: projectDir };
   }
 
   // 3. conda (检测 CONDA_PREFIX 环境变量)

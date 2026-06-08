@@ -76,12 +76,8 @@ class BackendServer:
                 [("Content-Type", "application/json")],
                 json.dumps({"status": "ok", "service": "backend"}).encode(),
             )
-        # 其他 HTTP 路径返回 404
-        return (
-            HTTPStatus.NOT_FOUND,
-            [],
-            b"Not Found",
-        )
+        # WS 升级请求和非 /health HTTP 请求：返回 None 放行
+        return None
 
     # ===== 任务处理注册 =====
 
@@ -173,6 +169,7 @@ class BackendServer:
 
             # 消息循环
             async for message in websocket:
+                logger.info(f"[BackendServer] 📥 收到前端消息: {message[:300]}")
                 try:
                     await self._ws_manager.handle_message(message)
                 except Exception as e:

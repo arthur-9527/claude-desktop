@@ -417,6 +417,164 @@
     #file-input {
       display: none;
     }
+    
+    /* ===== WS 状态指示灯 ===== */
+    .ws-indicator {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      margin-left: 6px;
+      background: #FF3B30;
+      transition: background 0.3s ease;
+      flex-shrink: 0;
+    }
+    
+    .ws-indicator.connected {
+      background: #34C759;
+      box-shadow: 0 0 6px rgba(52, 199, 89, 0.4);
+    }
+    
+    .ws-indicator.connecting {
+      background: #FF9500;
+      animation: wsBlink 0.8s ease-in-out infinite;
+    }
+    
+    .ws-indicator.error {
+      background: #FF3B30;
+      animation: wsBlink 2s ease-in-out infinite;
+    }
+    
+    @keyframes wsBlink {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.3; }
+    }
+    
+    /* ===== 过程/审批固定区域 ===== */
+    .process-zone {
+      padding: 0 16px;
+      background: rgba(30, 30, 30, 0.95);
+      border-top: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    
+    .process-zone:empty {
+      padding: 0;
+      border-top: none;
+    }
+    
+    /* ===== 过程状态行（单行小字） ===== */
+    .status-line {
+      display: flex;
+      align-items: center;
+      padding: 8px 12px;
+      border-radius: 8px;
+      animation: statusFadeIn 0.2s ease;
+    }
+    
+    @keyframes statusFadeIn {
+      from { opacity: 0; transform: translateY(-4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    
+    .status-text {
+      font-size: 12px;
+      color: rgba(255, 255, 255, 0.4);
+      font-weight: 400;
+      letter-spacing: 0.2px;
+    }
+    
+    /* ===== 审批栏 ===== */
+    .approval-bar {
+      padding: 8px 12px;
+      margin: 6px 0;
+      border-radius: 10px;
+      background: rgba(255, 149, 0, 0.06);
+      border: 1px solid rgba(255, 149, 0, 0.15);
+      animation: approvalSlideIn 0.25s ease;
+    }
+    
+    @keyframes approvalSlideIn {
+      from { opacity: 0; transform: scale(0.96); }
+      to { opacity: 1; transform: scale(1); }
+    }
+    
+    .approval-header {
+      font-size: 13px;
+      font-weight: 500;
+      color: rgba(255, 255, 255, 0.85);
+      margin-bottom: 4px;
+    }
+    
+    .approval-tool {
+      font-size: 12px;
+      color: rgba(255, 255, 255, 0.5);
+      margin-bottom: 2px;
+    }
+    
+    .approval-tool strong {
+      color: rgba(255, 255, 255, 0.7);
+    }
+    
+    .approval-detail {
+      font-size: 11px;
+      color: rgba(255, 255, 255, 0.35);
+      margin-bottom: 8px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    
+    .approval-actions {
+      display: flex;
+      gap: 8px;
+    }
+    
+    .approval-btn {
+      flex: 1;
+      padding: 6px 14px;
+      border: none;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    
+    .approval-btn.approve {
+      background: rgba(52, 199, 89, 0.2);
+      color: #34C759;
+    }
+    
+    .approval-btn.approve:hover {
+      background: rgba(52, 199, 89, 0.35);
+      transform: scale(1.02);
+    }
+    
+    .approval-btn.approve:active {
+      transform: scale(0.98);
+    }
+    
+    .approval-btn.reject {
+      background: rgba(255, 59, 48, 0.2);
+      color: #FF3B30;
+    }
+    
+    .approval-btn.reject:hover {
+      background: rgba(255, 59, 48, 0.35);
+      transform: scale(1.02);
+    }
+    
+    .approval-btn.reject:active {
+      transform: scale(0.98);
+    }
+    
+    /* ===== 气泡底部耗时标签 ===== */
+    .bubble-meta {
+      font-size: 10px;
+      color: rgba(255, 255, 255, 0.3);
+      margin-top: 6px;
+      text-align: right;
+    }
   </style>
 </head>
 <body>
@@ -426,6 +584,7 @@
       <div class="header-title">
         <span class="logo">🤖</span>
         <span>AI 助手</span>
+        <span class="ws-indicator error" id="ws-indicator" title="WebSocket 连接状态"></span>
       </div>
       <div class="header-actions">
         <button class="mac-btn settings" id="settings-btn" title="设置">⚙️</button>
@@ -441,6 +600,9 @@
         <div class="welcome-desc">我可以帮助你回答问题、编写代码、分析文件等。<br>请在下方输入你的问题开始对话。</div>
       </div>
     </div>
+    
+    <!-- 过程/审批区域（固定不滚动，贴在输入栏上方） -->
+    <div class="process-zone" id="process-zone"></div>
     
     <!-- 输入区域 -->
     <div class="input-area">

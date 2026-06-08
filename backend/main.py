@@ -16,6 +16,7 @@ import asyncio
 import os
 import signal
 import sys
+import logging
 
 from loguru import logger
 
@@ -195,11 +196,38 @@ class BackendApp:
         await self.stop()
 
 
+def _setup_windows_event_loop_fix():
+    """抑制 Windows ProactorEventLoop 的良性 ConnectionResetError
+
+    当 HTTP 客户端（如 Electron 的 /health 轮询）关闭连接时，
+    Windows 的 ProactorEventLoop 会将 TCP RST 报告为 ConnectionResetError。
+    这是正常行为，不需要在日志中看到。
+    """
+    if sys.platform != "win32":
+        return
+
+    def _custom_exception_handler(loop, context):
+        exception = context.get("exception")
+        if isinstance(exception, ConnectionResetError):
+            # Windows TCP RST 是良性行为，静默抑制
+            return
+        # 其他异常用默认处理器
+        loop.default_exception_handler(context)
+
+    # 抑制 asyncio 自身的 "socket.send() raised exception" 日志
+    logging.getLogger("asyncio").setLevel(logging.WARNING)
+
+    loop = asyncio.get_event_loop()
+    loop.set_exception_handler(_custom_exception_handler)
+
+
 async def main():
     """主函数"""
     port = int(os.getenv("BACKEND_PORT", "8765"))
     host = os.getenv("BACKEND_HOST", "127.0.0.1")
     auto_approve = os.getenv("AUTO_APPROVE_TOOLS", "false").lower() in ("true", "1", "yes")
+
+    _setup_windows_event_loop_fix()
 
     app = BackendApp(port=port, host=host, auto_approve_tools=auto_approve)
     await app.start()

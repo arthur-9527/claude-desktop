@@ -264,17 +264,19 @@ class AgentWSManager:
             msg_type = data.get("type", "")
             msg_data = data.get("data", {})
             
-            logger.debug(f"[AgentWSManager] 收到消息: type={msg_type}")
+            logger.info(f"[WS] 📨 路由消息: type={msg_type}, data={json.dumps(msg_data, ensure_ascii=False)[:200]}")
             
             # 处理审批响应
             if msg_type == MessageType.APPROVAL_RESPONSE:
                 if self._on_approval_response:
+                    logger.info(f"[WS] 🔄 审批响应 → 回调 WebSocketHook")
                     self._on_approval_response(msg_data)
                 return
             
             # 调用注册的处理器
             handler = self._message_handlers.get(msg_type)
             if handler:
+                logger.info(f"[WS] ➡️ 调用处理器: {msg_type}")
                 await handler(msg_data)
             else:
                 logger.warning(f"[AgentWSManager] 未知消息类型: {msg_type}")
