@@ -321,9 +321,22 @@ function openHtmlPopup(html: string): void {
     skipTaskbar: false,
   });
 
-  // 直接使用 data URL 加载 HTML，无需壳页面、无需 executeJavaScript
+  // 包裹 HTML：注入漂浮关闭按钮（frame: false 无原生标题栏）
+  const wrappedHtml =
+    '<!DOCTYPE html><html><head><meta charset="utf-8"><style>' +
+    '#cb-popup-close{position:fixed;top:10px;right:10px;z-index:99999;' +
+    'width:36px;height:36px;border:none;border-radius:10px;' +
+    'background:rgba(0,0,0,0.45);color:#fff;font-size:16px;' +
+    'cursor:pointer;display:flex;align-items:center;justify-content:center;' +
+    'transition:background 0.15s;font-family:sans-serif;line-height:1;}' +
+    '#cb-popup-close:hover{background:rgba(255,59,48,0.75);}' +
+    '</style></head><body>' +
+    '<button id="cb-popup-close" onclick="window.close()" title="关闭 (Esc)">✕</button>' +
+    html +
+    '</body></html>';
+
   htmlPopupWindow.loadURL(
-    'data:text/html;charset=utf-8,' + encodeURIComponent(html)
+    'data:text/html;charset=utf-8,' + encodeURIComponent(wrappedHtml)
   );
 
   htmlPopupWindow.on('closed', () => {
