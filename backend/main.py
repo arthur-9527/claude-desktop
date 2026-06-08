@@ -9,7 +9,7 @@ Backend 启动入口
 环境变量：
     BACKEND_PORT=8765
     BACKEND_HOST=localhost
-    AUTO_APPROVE_TOOLS=false
+    TASK_AGENT_AUTO_APPROVE=false
 """
 
 import asyncio
@@ -230,9 +230,14 @@ def _setup_windows_event_loop_fix():
 
 async def main():
     """主函数"""
+    from .config import get_config
+
     port = int(os.getenv("BACKEND_PORT", "8765"))
     host = os.getenv("BACKEND_HOST", "127.0.0.1")
-    auto_approve = os.getenv("AUTO_APPROVE_TOOLS", "false").lower() in ("true", "1", "yes")
+
+    # 从 config 对象读取 auto_approve_tools（优先级：环境变量 > settings.json > 默认值）
+    config = get_config()
+    auto_approve = config.auto_approve_tools
 
     _setup_windows_event_loop_fix()
 
