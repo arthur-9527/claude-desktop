@@ -1,0 +1,23 @@
+{  
+  "env": {
+    "ANTHROPIC_AUTH_TOKEN": "sk-33f311a5e860444e80095b1cbffb0711",
+    "ANTHROPIC_BASE_URL": "https://api.deepseek.com/anthropic",
+    "ANTHROPIC_MODEL": "deepseek-v4-pro"
+  },
+  "taskAgent": {
+    "enabled": true,
+    "maxTurns": 30,
+    "timeout": 300,
+    "effort": "medium",
+    "permissionMode": "acceptEdits",
+    "allowedTools": ["Skill", "Read", "Write", "Edit", "Bash", "Grep", "Glob", "WebSearch", "WebFetch"],
+    "settingSources": ["project"],
+    "sessionIdleTimeout": 1800,
+    "autoApproveTools": true
+  },
+  "enabledPlugins": {
+    "pipecat@pipecat-skills": true,
+    "pipecat-cloud@pipecat-skills": true,
+    "pipecat-mcp-server@pipecat-skills": true
+  }
+}

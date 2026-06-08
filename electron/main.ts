@@ -1,12 +1,125 @@
 import { app, BrowserWindow, Tray, Menu, globalShortcut, nativeImage, ipcMain, screen } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
+import { spawn, ChildProcess } from 'child_process';
+import http from 'http';
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let configPath: string = '';
 
-// 获取配置文件路径（需要在 app ready 后调用）
+// ===== 后端管理 =====
+
+let backendProcess: ChildProcess | null = null;
+
+// 后端配置
+const BACKEND_HOST = '127.0.0.1';
+const BACKEND_PORT = 8765;
+const BACKEND_HEALTH_URL = `http://${BACKEND_HOST}:${BACKEND_PORT}/health`;
+const BACKEND_WS_URL = `ws://${BACKEND_HOST}:${BACKEND_PORT}`;
+
+/**
+ * 检测 Python 解释器
+ * 优先级: backend/.venv > conda > 系统 python
+ */
+function findPython(): { cmd: string; args: string[]; cwd: string } {
+  const projectDir = path.join(__dirname, '..');  // D:\claude-desktop
+  const backendDir = path.join(projectDir, 'backend');
+  // 使用 python -m backend.main 以支持相对导入
+  const moduleArgs = ['-m', 'backend.main'];
+
+  // 1. venv (Windows)
+  const venvPythonWin = path.join(backendDir, '.venv', 'Scripts', 'python.exe');
+  if (process.platform === 'win32' && fs.existsSync(venvPythonWin)) {
+    return { cmd: venvPythonWin, args: moduleArgs, cwd: projectDir };
+  }
+
+  // 2. venv (Unix)
+  const venvPythonUnix = path.join(backendDir, '.venv', 'bin', 'python');
+  if (fs.existsSync(venvPythonUnix)) {
+    return { cmd: venvPythonUnix, args: moduleArgs, cwd: projectDir };
+  }
+
+  // 3. conda (检测 CONDA_PREFIX 环境变量)
+  const condaPrefix = process.env.CONDA_PREFIX;
+  if (condaPrefix && fs.existsSync(condaPrefix)) {
+    const condaPythonWin = path.join(condaPrefix, 'python.exe');
+    const condaPythonUnix = path.join(condaPrefix, 'bin', 'python');
+    if (process.platform === 'win32' && fs.existsSync(condaPythonWin)) {
+      console.log(`[Main] Using conda python: ${condaPythonWin}`);
+      return { cmd: condaPythonWin, args: moduleArgs, cwd: projectDir };
+    }
+    if (fs.existsSync(condaPythonUnix)) {
+      console.log(`[Main] Using conda python: ${condaPythonUnix}`);
+      return { cmd: condaPythonUnix, args: moduleArgs, cwd: projectDir };
+    }
+  }
+
+  // 4. 系统 python
+  const cmd = process.platform === 'win32' ? 'python' : 'python3';
+  return { cmd, args: moduleArgs, cwd: projectDir };
+}
+
+function startBackend(): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const { cmd, args, cwd } = findPython();
+    console.log(`[Main] Starting backend: ${cmd} ${args.join(' ')} (cwd=${cwd})`);
+
+    backendProcess = spawn(cmd, args, {
+      cwd,
+      env: { ...process.env },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    backendProcess.stdout?.on('data', (data) => {
+      console.log(`[Backend] ${data.toString().trim()}`);
+    });
+    backendProcess.stderr?.on('data', (data) => {
+      console.error(`[Backend ERR] ${data.toString().trim()}`);
+    });
+    backendProcess.on('error', (err) => {
+      console.error(`[Main] Failed to start backend: ${err}`);
+      reject(err);
+    });
+    backendProcess.on('exit', (code) => {
+      console.log(`[Main] Backend exited with code ${code}`);
+      backendProcess = null;
+    });
+
+    // 轮询健康检查
+    const start = Date.now();
+    const timeout = 30000; // 30s 超时
+    const poll = setInterval(() => {
+      http.get(BACKEND_HEALTH_URL, (res) => {
+        if (res.statusCode === 200) {
+          clearInterval(poll);
+          console.log(`[Main] Backend ready in ${Date.now() - start}ms`);
+          resolve();
+        }
+      }).on('error', () => {
+        if (Date.now() - start > timeout) {
+          clearInterval(poll);
+          reject(new Error('Backend startup timeout'));
+        }
+      });
+    }, 500);
+  });
+}
+
+function stopBackend(): void {
+  if (backendProcess && !backendProcess.killed) {
+    console.log('[Main] Stopping backend...');
+    try {
+      backendProcess.kill();
+    } catch (e) {
+      console.error('[Main] Failed to kill backend:', e);
+    }
+    backendProcess = null;
+  }
+}
+
+// ===== 配置管理 =====
+
 function getConfigPath(): string {
   if (!configPath) {
     configPath = path.join(app.getPath('userData'), 'config.json');
@@ -14,12 +127,10 @@ function getConfigPath(): string {
   return configPath;
 }
 
-// 默认配置
 const defaultConfig = {
   openAtLogin: false,
 };
 
-// 读取配置
 function loadConfig(): any {
   try {
     const cfgPath = getConfigPath();
@@ -33,7 +144,6 @@ function loadConfig(): any {
   return { ...defaultConfig };
 }
 
-// 保存配置
 function saveConfig(config: any): void {
   try {
     fs.writeFileSync(getConfigPath(), JSON.stringify(config, null, 2));
@@ -42,7 +152,6 @@ function saveConfig(config: any): void {
   }
 }
 
-// 设置开机自启动
 function setOpenAtLogin(enabled: boolean): void {
   app.setLoginItemSettings({
     openAtLogin: enabled,
@@ -50,10 +159,12 @@ function setOpenAtLogin(enabled: boolean): void {
   });
 }
 
+// ===== 窗口 =====
+
 function createWindow(): void {
   const { width: screenWidth, height: screenHeight } = screen.getPrimaryDisplay().workAreaSize;
   const sidebarWidth = 420;
-  
+
   mainWindow = new BrowserWindow({
     width: sidebarWidth,
     height: screenHeight,
@@ -71,15 +182,16 @@ function createWindow(): void {
     },
   });
 
-  // 开发模式：加载 Vite 开发服务器
   const isDev = !app.isPackaged && process.env.NODE_ENV !== 'production';
 
+  // 透传 WS URL 给前端
+  const wsParam = `?ws=${encodeURIComponent(BACKEND_WS_URL)}`;
+
   if (isDev) {
-    mainWindow.loadURL('http://localhost:5173');
+    mainWindow.loadURL(`http://localhost:5173${wsParam}`);
   } else {
-    // 生产模式：加载打包后的文件
     const indexPath = path.join(__dirname, '../dist/index.html');
-    mainWindow.loadFile(indexPath);
+    mainWindow.loadFile(indexPath, { search: wsParam.slice(1) });
   }
 
   // 关闭时隐藏而不是退出
@@ -92,29 +204,24 @@ function createWindow(): void {
 }
 
 function createTray(): void {
-  // 创建托盘图标
   const icon = nativeImage.createFromDataURL('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAABHNCSVQICAgIfAhkiAAAAAlwSFlzAAAAdgAAAHYBTnsmCAAAABl0RVh0U29mdHdhcmUAd3d3Lmlua3NjYXBlLm9yZ5vuPBoAAACtSURBVDiNpZMxCsJAEEXfJoWFrkDwBHoCj+IJPIWtN/AWeANv4w18AwfgyS9QaGJjY5PYRRFCKhUy0Lz5G9zFu7PrsvMGDMEWYAFSAGLb5QpIKeACVHAaOQEtoBJsAtRwBtSBDdAPzjcQdWAWJIEG0AI64K06iZgHG3ANOALV4BSsgXNQC06BLaAFdKADtIBVfANXwCMwBdbACNgtA/+xBf2wHj9gDn8h1wKYAGdAu7kGPlHPhu8MOPUPfRwDzjdGdnMzAQAAAAASUVORK5CYII=');
-  
+
   tray = new Tray(icon);
-  
   updateTrayMenu();
-  
   tray.setToolTip('AI 侧边栏助手');
-  
-  // 点击托盘图标也可以切换显示
   tray.on('click', () => toggleWindow());
 }
 
 function updateTrayMenu(): void {
   const config = loadConfig();
-  
+
   const contextMenu = Menu.buildFromTemplate([
-    { 
-      label: '显示/隐藏 (Alt+L)', 
-      click: () => toggleWindow() 
+    {
+      label: '显示/隐藏 (Alt+L)',
+      click: () => toggleWindow()
     },
     { type: 'separator' },
-    { 
+    {
       label: config.openAtLogin ? '☑ 开机自启动' : '☐ 开机自启动',
       click: () => {
         const newConfig = loadConfig();
@@ -125,12 +232,12 @@ function updateTrayMenu(): void {
       }
     },
     { type: 'separator' },
-    { 
-      label: '退出', 
+    {
+      label: '退出',
       click: () => {
         (app as any).isQuitting = true;
         app.quit();
-      } 
+      }
     },
   ]);
 
@@ -149,7 +256,6 @@ function toggleWindow(): void {
 }
 
 function registerShortcut(): void {
-  // 注册全局快捷键 Alt+L
   const ret = globalShortcut.register('Alt+L', () => {
     toggleWindow();
   });
@@ -159,7 +265,8 @@ function registerShortcut(): void {
   }
 }
 
-// 设置 IPC 处理
+// ===== IPC =====
+
 function setupIpcHandlers(): void {
   ipcMain.handle('get-config', () => {
     return loadConfig();
@@ -169,12 +276,11 @@ function setupIpcHandlers(): void {
     const currentConfig = loadConfig();
     const newConfig = { ...currentConfig, ...config };
     saveConfig(newConfig);
-    
-    // 更新开机自启动设置
+
     if (config.openAtLogin !== undefined) {
       setOpenAtLogin(config.openAtLogin);
     }
-    
+
     return newConfig;
   });
 
@@ -183,16 +289,23 @@ function setupIpcHandlers(): void {
   });
 }
 
-app.whenReady().then(() => {
-  // 设置 IPC 处理
+// ===== 启动 =====
+
+app.whenReady().then(async () => {
   setupIpcHandlers();
-  
-  // 应用启动时同步开机自启动设置
+
   const config = loadConfig();
   if (config.openAtLogin) {
     setOpenAtLogin(true);
   }
-  
+
+  // 启动 Python 后端
+  try {
+    await startBackend();
+  } catch (e) {
+    console.error('[Main] Backend failed to start, continuing without it:', e);
+  }
+
   createWindow();
   createTray();
   registerShortcut();
@@ -203,8 +316,12 @@ app.on('window-all-closed', () => {
 });
 
 app.on('will-quit', () => {
-  // 注销所有快捷键
   globalShortcut.unregisterAll();
+  stopBackend();
+});
+
+app.on('before-quit', () => {
+  stopBackend();
 });
 
 app.on('activate', () => {

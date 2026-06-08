@@ -1,0 +1,210 @@
+"""
+Backend 启动入口
+
+启动 WebSocket 服务器 + TaskAgent，提供 /health 端点。
+
+使用方式：
+    python -m backend.main
+
+环境变量：
+    BACKEND_PORT=8765
+    BACKEND_HOST=localhost
+    AUTO_APPROVE_TOOLS=false
+"""
+
+import asyncio
+import os
+import signal
+import sys
+
+from loguru import logger
+
+from .server import BackendServer, create_server
+from .ws_manager import get_ws_manager
+
+
+class BackendApp:
+    """后端应用
+
+    整合 WebSocket 服务器（含 /health）和 TaskAgent。
+
+    使用方式：
+        app = BackendApp()
+        await app.start()
+        await app.run_forever()
+    """
+
+    def __init__(
+        self,
+        port: int = 8765,
+        host: str = "127.0.0.1",
+        auto_approve_tools: bool = False,
+    ):
+        self._port = port
+        self._host = host
+        self._auto_approve_tools = auto_approve_tools
+
+        self._server: "BackendServer | None" = None
+        self._agent = None
+        self._ws_hook = None
+        self._running = False
+
+    async def start(self) -> None:
+        """启动后端应用"""
+        if self._running:
+            logger.warning("[BackendApp] 已在运行")
+            return
+
+        logger.info("[BackendApp] 启动中...")
+
+        # 1. 启动 WebSocket 服务器（含 /health）
+        self._server = create_server(port=self._port, host=self._host)
+        await self._server.start()
+
+        # 2. 尝试启动 TaskAgent（可选，SDK 未安装则跳过）
+        await self._start_agent()
+
+        self._running = True
+        logger.info(
+            f"[BackendApp] 已启动 "
+            f"(health: http://{self._host}:{self._port}/health, "
+            f"ws: ws://{self._host}:{self._port})"
+        )
+
+    async def _start_agent(self) -> None:
+        """尝试启动 TaskAgent（如果 SDK 可用）"""
+        try:
+            from .agent import TaskAgent, get_task_agent
+            from .websocket_hook import WebSocketHook
+
+            self._agent = get_task_agent()
+            await self._agent.start()
+
+            # 添加 WebSocket 钩子
+            ws_manager = get_ws_manager()
+            self._ws_hook = WebSocketHook(
+                ws_manager=ws_manager,
+                auto_approve_tools=self._auto_approve_tools,
+            )
+            self._agent.add_hook(self._ws_hook)
+
+            # 注册任务处理器
+            self._server.set_task_handler(self._handle_task_submit)
+
+            logger.info("[BackendApp] TaskAgent 已启动")
+        except ImportError as e:
+            logger.warning(f"[BackendApp] TaskAgent 未启动（SDK 不可用）: {e}")
+        except Exception as e:
+            logger.warning(f"[BackendApp] TaskAgent 启动失败: {e}")
+
+    async def stop(self) -> None:
+        """停止后端应用"""
+        if not self._running:
+            return
+
+        logger.info("[BackendApp] 停止中...")
+
+        self._running = False
+
+        if self._server:
+            await self._server.stop()
+            self._server = None
+
+        if self._agent:
+            try:
+                await self._agent.stop()
+            except Exception:
+                pass
+            self._agent = None
+
+        logger.info("[BackendApp] 已停止")
+
+    async def _handle_task_submit(self, data: dict) -> None:
+        """处理任务提交"""
+        prompt = data.get("prompt", "")
+        if not prompt:
+            logger.warning("[BackendApp] 任务提交缺少 prompt")
+            return
+
+        session_id = data.get("session_id")
+        continue_session = data.get("continue_session", False)
+        metadata = data.get("metadata", {})
+
+        logger.info(f"[BackendApp] 收到任务: prompt={prompt[:50]}...")
+
+        try:
+            from .message_types import TaskResultData
+
+            task_id, future = await self._agent.submit_async(
+                prompt=prompt,
+                session_id=session_id,
+                continue_session=continue_session,
+                metadata=metadata,
+            )
+
+            asyncio.create_task(self._wait_for_result(task_id, future))
+
+        except Exception as e:
+            logger.exception(f"[BackendApp] 任务提交失败: {e}")
+            ws_manager = get_ws_manager()
+            await ws_manager.broadcast_system_error(error=f"任务提交失败: {e}")
+
+    async def _wait_for_result(self, task_id: str, future: asyncio.Future) -> None:
+        """等待任务结果并广播"""
+        try:
+            from .message_types import TaskResultData
+
+            result = await future
+            ws_manager = get_ws_manager()
+            result_data = TaskResultData(
+                task_id=result.task_id,
+                success=result.success,
+                content=result.content,
+                panel_html=result.panel_html,
+                error=result.error,
+                duration_ms=result.duration_ms,
+                num_turns=result.num_turns,
+            )
+            await ws_manager.broadcast_task_result(result_data)
+
+        except Exception as e:
+            logger.exception(f"[BackendApp] 任务执行异常: {e}")
+            ws_manager = get_ws_manager()
+            await ws_manager.broadcast_system_error(
+                error=f"任务执行异常: {e}",
+                details={"task_id": task_id},
+            )
+
+    async def run_forever(self) -> None:
+        """运行直到收到停止信号"""
+        stop_event = asyncio.Event()
+
+        def signal_handler():
+            logger.info("[BackendApp] 收到停止信号")
+            stop_event.set()
+
+        loop = asyncio.get_event_loop()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            try:
+                loop.add_signal_handler(sig, signal_handler)
+            except NotImplementedError:
+                pass  # Windows 不支持
+
+        logger.info("[BackendApp] 运行中（按 Ctrl+C 停止）...")
+        await stop_event.wait()
+        await self.stop()
+
+
+async def main():
+    """主函数"""
+    port = int(os.getenv("BACKEND_PORT", "8765"))
+    host = os.getenv("BACKEND_HOST", "127.0.0.1")
+    auto_approve = os.getenv("AUTO_APPROVE_TOOLS", "false").lower() in ("true", "1", "yes")
+
+    app = BackendApp(port=port, host=host, auto_approve_tools=auto_approve)
+    await app.start()
+    await app.run_forever()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

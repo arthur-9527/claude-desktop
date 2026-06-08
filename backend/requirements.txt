@@ -1,0 +1,14 @@
+# Backend 依赖
+
+# WebSocket 服务器
+websockets>=12.0
+
+# 日志
+loguru>=0.7.0
+
+# YAML 解析（skill_loader 使用）
+pyyaml>=6.0
+
+# Claude Agent SDK
+# 请根据实际情况安装 claude-agent-sdk
+# pip install claude-agent-sdk

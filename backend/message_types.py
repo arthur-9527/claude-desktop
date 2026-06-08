@@ -1,0 +1,252 @@
+"""
+消息类型定义
+
+定义前后端 WebSocket 通信的消息格式。
+"""
+
+from dataclasses import dataclass, field, asdict
+from typing import Optional, Any, Dict, List
+from enum import Enum
+import json
+import time
+
+
+# ===== 消息类型常量 =====
+
+class MessageType:
+    """消息类型常量"""
+    
+    # 任务相关
+    TASK_SUBMIT = "task:submit"           # 提交任务
+    TASK_CANCEL = "task:cancel"           # 取消任务
+    TASK_STATUS = "task:status"           # 任务状态
+    TASK_RESULT = "task:result"           # 任务结果
+    
+    # 日志相关
+    LOG_ENTRY = "log:entry"               # 日志条目
+    SCENE_LOG_SHOW = "scene_log:show"     # 显示日志窗口
+    SCENE_LOG_HIDE = "scene_log:hide"     # 隐藏日志窗口
+    
+    # 审批相关
+    APPROVAL_REQUEST = "approval:request"  # 审批请求
+    APPROVAL_RESPONSE = "approval:response"  # 审批响应
+    APPROVAL_CANCEL = "approval:cancel"    # 取消审批
+    
+    # HTML 展示
+    HTML_SHOW = "html:show"               # 显示 HTML 面板
+    HTML_HIDE = "html:hide"               # 隐藏 HTML 面板
+    
+    # 系统相关
+    SYSTEM_STATUS = "system:status"        # 系统状态
+    SYSTEM_ERROR = "system:error"          # 系统错误
+
+
+class LogLevel(str, Enum):
+    """日志级别"""
+    DEBUG = "debug"
+    INFO = "info"
+    WARNING = "warning"
+    ERROR = "error"
+
+
+# ===== 消息数据类 =====
+
+@dataclass
+class WSMessage:
+    """WebSocket 消息基类"""
+    type: str
+    data: Dict[str, Any] = field(default_factory=dict)
+    timestamp: float = field(default_factory=time.time)
+    
+    def to_json(self) -> str:
+        """转换为 JSON 字符串"""
+        return json.dumps(asdict(self), ensure_ascii=False)
+    
+    @classmethod
+    def from_json(cls, json_str: str) -> "WSMessage":
+        """从 JSON 字符串解析"""
+        obj = json.loads(json_str)
+        return cls(
+            type=obj.get("type", ""),
+            data=obj.get("data", {}),
+            timestamp=obj.get("timestamp", time.time()),
+        )
+
+
+@dataclass
+class TaskSubmitMessage:
+    """任务提交消息"""
+    prompt: str
+    session_id: Optional[str] = None
+    continue_session: bool = False
+    metadata: Dict[str, Any] = field(default_factory=dict)
+    
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class LogEntryData:
+    """日志条目数据"""
+    level: str = "info"
+    message: str = ""
+    source: str = "agent"  # agent, system, user
+    extra: Dict[str, Any] = field(default_factory=dict)
+    
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class SceneLogShowData:
+    """显示日志窗口数据"""
+    position: str = "top-right"  # top-left, top-right, bottom-left, bottom-right
+    opacity: float = 0.8
+    title: Optional[str] = None
+    
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class ApprovalRequestData:
+    """审批请求数据"""
+    id: str
+    title: str
+    content: str
+    type: str = "confirm"  # confirm, select, input
+    timeout: int = 60000  # 毫秒
+    options: List[str] = field(default_factory=list)
+    metadata: Dict[str, Any] = field(default_factory=dict)
+    
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class ApprovalResponseData:
+    """审批响应数据"""
+    id: str
+    approved: bool = False
+    value: Optional[str] = None  # 用于 select/input 类型
+    reason: Optional[str] = None
+    
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class HtmlShowData:
+    """显示 HTML 面板数据"""
+    html: str
+    duration: int = 0  # 显示时长（毫秒），0 表示不自动关闭
+    position: str = "center"
+    width: Optional[int] = None
+    height: Optional[int] = None
+    
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class TaskResultData:
+    """任务结果数据"""
+    task_id: str
+    success: bool
+    content: str = ""
+    panel_html: Optional[Dict[str, Any]] = None
+    error: Optional[str] = None
+    duration_ms: float = 0.0
+    num_turns: int = 0
+    
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+# ===== 消息构建工具函数 =====
+
+def create_log_message(
+    level: str,
+    message: str,
+    source: str = "agent",
+    extra: Optional[Dict[str, Any]] = None,
+) -> str:
+    """创建日志消息"""
+    data = LogEntryData(
+        level=level,
+        message=message,
+        source=source,
+        extra=extra or {},
+    )
+    msg = WSMessage(type=MessageType.LOG_ENTRY, data=data.to_dict())
+    return msg.to_json()
+
+
+def create_scene_log_show_message(
+    position: str = "top-right",
+    opacity: float = 0.8,
+    title: Optional[str] = None,
+) -> str:
+    """创建显示日志窗口消息"""
+    data = SceneLogShowData(position=position, opacity=opacity, title=title)
+    msg = WSMessage(type=MessageType.SCENE_LOG_SHOW, data=data.to_dict())
+    return msg.to_json()
+
+
+def create_scene_log_hide_message() -> str:
+    """创建隐藏日志窗口消息"""
+    msg = WSMessage(type=MessageType.SCENE_LOG_HIDE, data={})
+    return msg.to_json()
+
+
+def create_approval_request_message(
+    id: str,
+    title: str,
+    content: str,
+    timeout: int = 60000,
+    metadata: Optional[Dict[str, Any]] = None,
+) -> str:
+    """创建审批请求消息"""
+    data = ApprovalRequestData(
+        id=id,
+        title=title,
+        content=content,
+        timeout=timeout,
+        metadata=metadata or {},
+    )
+    msg = WSMessage(type=MessageType.APPROVAL_REQUEST, data=data.to_dict())
+    return msg.to_json()
+
+
+def create_approval_cancel_message(id: str, reason: str = "") -> str:
+    """创建取消审批消息"""
+    msg = WSMessage(
+        type=MessageType.APPROVAL_CANCEL,
+        data={"id": id, "reason": reason},
+    )
+    return msg.to_json()
+
+
+def create_html_show_message(
+    html: str,
+    duration: int = 0,
+) -> str:
+    """创建显示 HTML 面板消息"""
+    data = HtmlShowData(html=html, duration=duration)
+    msg = WSMessage(type=MessageType.HTML_SHOW, data=data.to_dict())
+    return msg.to_json()
+
+
+def create_task_result_message(result: "TaskResultData") -> str:
+    """创建任务结果消息"""
+    msg = WSMessage(type=MessageType.TASK_RESULT, data=result.to_dict())
+    return msg.to_json()
+
+
+def create_system_error_message(error: str, details: Optional[Dict] = None) -> str:
+    """创建系统错误消息"""
+    msg = WSMessage(
+        type=MessageType.SYSTEM_ERROR,
+        data={"error": error, "details": details or {}},
+    )
+    return msg.to_json()
