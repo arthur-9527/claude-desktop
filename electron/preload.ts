@@ -10,4 +10,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   
   // 切换窗口显示
   toggleWindow: () => ipcRenderer.invoke('toggle-window'),
+
+  // HTML 弹窗（独立窗口）
+  openHtmlPopup: (html: string) => ipcRenderer.invoke('open-html-popup', html),
+  closeHtmlPopup: () => ipcRenderer.invoke('close-html-popup'),
 });

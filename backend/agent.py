@@ -728,7 +728,7 @@ class TaskAgent:
             html_content = html_match.group(1).strip()
             panel_html = {
                 "html": html_content,
-                "duration": 10000,  # 默认 10 秒后自动关闭
+                "duration": 0,  # 0 表示不自动关闭，用户手动关闭
             }
         
         return content, panel_html

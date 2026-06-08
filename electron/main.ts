@@ -6,6 +6,7 @@ import http from 'http';
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
+let htmlPopupWindow: BrowserWindow | null = null;
 let configPath: string = '';
 
 // ===== 后端管理 =====
@@ -145,6 +146,7 @@ function getConfigPath(): string {
 
 const defaultConfig = {
   openAtLogin: false,
+  alwaysOnTop: false,
 };
 
 function loadConfig(): any {
@@ -181,6 +183,8 @@ function createWindow(): void {
   const { width: screenWidth, height: screenHeight } = screen.getPrimaryDisplay().workAreaSize;
   const sidebarWidth = 420;
 
+  const config = loadConfig();
+
   mainWindow = new BrowserWindow({
     width: sidebarWidth,
     height: screenHeight,
@@ -188,7 +192,7 @@ function createWindow(): void {
     y: 0,
     frame: false,
     transparent: true,
-    alwaysOnTop: false,
+    alwaysOnTop: config.alwaysOnTop ?? false,
     resizable: false,
     skipTaskbar: false,
     webPreferences: {
@@ -249,6 +253,19 @@ function updateTrayMenu(): void {
     },
     { type: 'separator' },
     {
+      label: config.alwaysOnTop ? '☑ 窗口置顶' : '☐ 窗口置顶',
+      click: () => {
+        const newConfig = loadConfig();
+        newConfig.alwaysOnTop = !newConfig.alwaysOnTop;
+        saveConfig(newConfig);
+        if (mainWindow) {
+          mainWindow.setAlwaysOnTop(newConfig.alwaysOnTop);
+        }
+        updateTrayMenu();
+      }
+    },
+    { type: 'separator' },
+    {
       label: '退出',
       click: () => {
         (app as any).isQuitting = true;
@@ -281,6 +298,48 @@ function registerShortcut(): void {
   }
 }
 
+// ===== HTML 弹窗（独立窗口） =====
+
+function openHtmlPopup(html: string): void {
+  // 如果已有弹窗，关闭旧的
+  if (htmlPopupWindow && !htmlPopupWindow.isDestroyed()) {
+    htmlPopupWindow.close();
+  }
+
+  const { width: screenWidth, height: screenHeight } = screen.getPrimaryDisplay().workAreaSize;
+  const popupWidth = 800;
+  const popupHeight = 600;
+
+  htmlPopupWindow = new BrowserWindow({
+    width: popupWidth,
+    height: popupHeight,
+    x: Math.round((screenWidth - popupWidth) / 2),
+    y: Math.round((screenHeight - popupHeight) / 2),
+    frame: false,
+    alwaysOnTop: true,
+    resizable: true,
+    skipTaskbar: false,
+  });
+
+  // 直接使用 data URL 加载 HTML，无需壳页面、无需 executeJavaScript
+  htmlPopupWindow.loadURL(
+    'data:text/html;charset=utf-8,' + encodeURIComponent(html)
+  );
+
+  htmlPopupWindow.on('closed', () => {
+    htmlPopupWindow = null;
+  });
+
+  console.log('[Main] 📄 HTML 弹窗已打开，长度:', html.length);
+}
+
+function closeHtmlPopup(): void {
+  if (htmlPopupWindow && !htmlPopupWindow.isDestroyed()) {
+    htmlPopupWindow.close();
+    htmlPopupWindow = null;
+  }
+}
+
 // ===== IPC =====
 
 function setupIpcHandlers(): void {
@@ -302,6 +361,25 @@ function setupIpcHandlers(): void {
 
   ipcMain.handle('toggle-window', () => {
     toggleWindow();
+  });
+
+  ipcMain.handle('open-html-popup', (_event, html: string) => {
+    openHtmlPopup(html);
+  });
+
+  ipcMain.handle('close-html-popup', () => {
+    closeHtmlPopup();
+  });
+
+  ipcMain.handle('toggle-always-on-top', () => {
+    const newConfig = loadConfig();
+    newConfig.alwaysOnTop = !newConfig.alwaysOnTop;
+    saveConfig(newConfig);
+    if (mainWindow) {
+      mainWindow.setAlwaysOnTop(newConfig.alwaysOnTop);
+    }
+    updateTrayMenu();
+    return newConfig.alwaysOnTop;
   });
 }
 

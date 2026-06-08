@@ -168,6 +168,13 @@ class BackendApp:
             )
             await ws_manager.broadcast_task_result(result_data)
 
+            # 如果有 HTML 面板，自动发送 html:show 让前端弹出
+            if result.panel_html and result.panel_html.get("html"):
+                await ws_manager.broadcast_html_show(
+                    html=result.panel_html["html"],
+                    duration=result.panel_html.get("duration", 0),
+                )
+
         except Exception as e:
             logger.exception(f"[BackendApp] 任务执行异常: {e}")
             ws_manager = get_ws_manager()

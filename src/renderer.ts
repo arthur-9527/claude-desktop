@@ -5,7 +5,7 @@
  * - 用户发送 → task:submit
  * - 后端过程 → log:entry → 单行覆写过程状态
  * - 后端审批 → approval:request → 审批按钮
- * - 后端结果 → task:result → 最终气泡
+ * - 后端结果 → task:result → 最终气泡 + HTML 弹窗
  */
 
 import { wsClient } from './ws-client.js';
@@ -29,6 +29,7 @@ const minimizeBtn = document.getElementById('minimize-btn')!;
 let uploadedFiles: File[] = [];
 let currentStatusLine: HTMLElement | null = null;   // 当前过程状态行
 let currentApprovalBar: HTMLElement | null = null;  // 当前审批栏
+let currentHtmlContent: string = '';                 // 当前弹窗 HTML 内容（用于新窗口打开）
 
 // ===== 初始化 =====
 function init(): void {
@@ -90,6 +91,7 @@ function setupEventListeners(): void {
   minimizeBtn.addEventListener('click', () => {
     window.electronAPI?.toggleWindow();
   });
+
 }
 
 // ===== 消息发送 =====
@@ -162,7 +164,7 @@ function addUserBubble(text: string, files?: string[]): HTMLElement {
   return div;
 }
 
-function addAssistantBubble(text: string): HTMLElement {
+function addAssistantBubble(text: string, panelHtml?: Record<string, unknown>): HTMLElement {
   const div = document.createElement('div');
   div.className = 'message assistant';
 
@@ -173,9 +175,22 @@ function addAssistantBubble(text: string): HTMLElement {
   const contentDiv = document.createElement('div');
   contentDiv.className = 'message-content';
 
-  const p = document.createElement('div');
-  p.textContent = text;
-  contentDiv.appendChild(p);
+  if (text) {
+    const p = document.createElement('div');
+    p.textContent = text;
+    contentDiv.appendChild(p);
+  }
+
+  // 如果有 HTML 面板，添加查看按钮
+  if (panelHtml && panelHtml.html) {
+    const btn = document.createElement('button');
+    btn.className = 'view-html-btn';
+    btn.textContent = '📄 查看页面';
+    btn.addEventListener('click', () => {
+      showHtmlPopup(panelHtml.html as string);
+    });
+    contentDiv.appendChild(btn);
+  }
 
   div.appendChild(avatar);
   div.appendChild(contentDiv);
@@ -255,6 +270,37 @@ function removeApprovalBar(): void {
   }
 }
 
+// ===== HTML 弹窗管理（独立 Electron 窗口） =====
+
+/**
+ * 显示 HTML 弹窗（通过 Electron IPC 创建独立窗口）
+ */
+function showHtmlPopup(html: string): void {
+  currentHtmlContent = html;
+
+  // 使用 Electron 独立窗口（脱离聊天侧边栏）
+  if (window.electronAPI?.openHtmlPopup) {
+    window.electronAPI.openHtmlPopup(html);
+  } else {
+    // 降级方案（非 Electron 环境）：使用浏览器新窗口
+    const blob = new Blob([html], { type: 'text/html' });
+    const url = URL.createObjectURL(blob);
+    window.open(url, '_blank');
+  }
+
+  console.log('[App] 📄 HTML 弹窗已打开，内容长度:', html.length);
+}
+
+/**
+ * 隐藏 HTML 弹窗
+ */
+function hideHtmlPopup(): void {
+  if (window.electronAPI?.closeHtmlPopup) {
+    window.electronAPI.closeHtmlPopup();
+  }
+  console.log('[App] 📄 HTML 弹窗已关闭');
+}
+
 // ===== 消息处理器注册 =====
 function registerMessageHandlers(): void {
   // 过程日志 → 更新状态行
@@ -275,7 +321,7 @@ function registerMessageHandlers(): void {
     showStatus('⏳ 继续执行...');
   });
 
-  // 任务结果 → 隐藏过程，显示最终气泡
+  // 任务结果 → 隐藏过程，显示最终气泡，自动弹出 HTML（首次完成时）
   wsClient.on('task:result', (data) => {
     hideStatus();
     removeApprovalBar();
@@ -283,15 +329,22 @@ function registerMessageHandlers(): void {
     if (data.success) {
       const content = (data.content as string) || '';
       const duration = data.duration_ms as number || 0;
-      if (content) {
-        const bubble = addAssistantBubble(content);
-        // 追加耗时小标
-        if (duration > 0) {
-          const meta = document.createElement('div');
-          meta.className = 'bubble-meta';
-          meta.textContent = `⏱ ${(duration / 1000).toFixed(1)}s`;
-          bubble.querySelector('.message-content')?.appendChild(meta);
-        }
+      const panelHtml = data.panel_html as Record<string, unknown> | undefined;
+
+      // 创建助手气泡（含 [📄 查看页面] 按钮）
+      const bubble = addAssistantBubble(content, panelHtml);
+
+      // 追加耗时小标
+      if (duration > 0) {
+        const meta = document.createElement('div');
+        meta.className = 'bubble-meta';
+        meta.textContent = `⏱ ${(duration / 1000).toFixed(1)}s`;
+        bubble.querySelector('.message-content')?.appendChild(meta);
+      }
+
+      // 🔥 首次完成：自动弹出 HTML 弹窗
+      if (panelHtml && panelHtml.html) {
+        showHtmlPopup(panelHtml.html as string);
       }
     } else {
       const error = (data.error as string) || '未知错误';
@@ -299,18 +352,11 @@ function registerMessageHandlers(): void {
     }
   });
 
-  // HTML 面板（后续扩展）
+  // HTML 面板 → 弹窗显示（后端主动推送）
   wsClient.on('html:show', (data) => {
     const html = (data.html as string) || '';
     if (html) {
-      const div = document.createElement('div');
-      div.className = 'message assistant';
-      div.innerHTML = `
-        <div class="message-avatar">🤖</div>
-        <div class="message-content html-panel">${html}</div>
-      `;
-      messagesContainer.appendChild(div);
-      scrollToBottom();
+      showHtmlPopup(html);
     }
   });
 
