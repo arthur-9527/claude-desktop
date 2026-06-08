@@ -1,7 +1,7 @@
 {
-  "name": "electron-hello-world",
-  "version": "0.1.0",
-  "description": "Electron Hello World 项目",
+  "name": "ai-sidebar-assistant",
+  "version": "1.0.0",
+  "description": "AI 侧边栏助手 - Windows 桌面右侧 AI 交互工具",
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "concurrently \"vite\" \"tsc -p tsconfig-electron.json && electron .\"",
@@ -10,8 +10,8 @@
     "build:linux": "npm run build && electron-builder --linux"
   },
   "build": {
-    "appId": "com.hello.electron-app",
-    "productName": "Hello World",
+    "appId": "com.ai.sidebar-assistant",
+    "productName": "AI 侧边栏助手",
     "directories": {
       "output": "release"
     },
