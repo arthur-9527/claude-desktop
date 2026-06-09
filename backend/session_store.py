@@ -372,6 +372,27 @@ class SessionStore:
             logger.error(f"[SessionStore] get_message_count 失败: {e}")
             return 0
 
+    def delete_context_memory(self, session_id: str) -> bool:
+        """删除会话的 context_memory 记录（硬删除）
+
+        Args:
+            session_id: 会话 ID
+
+        Returns:
+            是否成功
+        """
+        try:
+            self._db.conn.execute(
+                "DELETE FROM context_memory WHERE session_id = ?",
+                (session_id,),
+            )
+            self._db.conn.commit()
+            logger.debug(f"[SessionStore] 删除 context_memory: {session_id}")
+            return True
+        except Exception as e:
+            logger.error(f"[SessionStore] delete_context_memory 失败: {e}")
+            return False
+
     def delete_messages(self, session_id: str) -> bool:
         """删除会话的所有消息
 

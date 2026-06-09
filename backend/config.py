@@ -221,6 +221,8 @@ class TaskAgentConfig:
         
         # 注入 skills MCP 服务器
         self._inject_skills_mcp(mcp_servers, options)
+        # 注入 context_memory MCP 服务器（跨 session 记忆检索）
+        self._inject_context_memory_mcp(mcp_servers, options)
         
         if mcp_servers:
             options["mcp_servers"] = mcp_servers
@@ -240,6 +242,7 @@ class TaskAgentConfig:
                 "type": "preset",
                 "preset": "claude_code",
                 "append": "\n\n".join(prompt_parts),
+                "exclude_dynamic_sections": True,
             }
         
         return options
@@ -265,6 +268,29 @@ class TaskAgentConfig:
                 logger.debug("[Config] Skills MCP 工具已注入")
         except Exception as e:
             logger.warning(f"[Config] Skills MCP 注入失败: {e}")
+    
+    def _inject_context_memory_mcp(self, mcp_servers: Dict[str, Any], options: Dict[str, Any]) -> None:
+        """注入 context_memory MCP 工具
+        
+        暴露 memory_search 和 memory_compact 工具，让 AI 自行决定
+        何时检索和整合跨 session 的历史记忆。
+        """
+        try:
+            from .context_memory import create_context_memory_server
+            memory_server = create_context_memory_server()
+            if memory_server:
+                mcp_servers["context_memory"] = memory_server
+                # 自动批准 memory 工具（纯检索操作，无副作用）
+                memory_tool_names = [
+                    "mcp__context_memory__memory_search",
+                    "mcp__context_memory__memory_compact",
+                ]
+                for name in memory_tool_names:
+                    if name not in options["allowed_tools"]:
+                        options["allowed_tools"].append(name)
+                logger.debug("[Config] ContextMemory MCP 工具已注入")
+        except Exception as e:
+            logger.warning(f"[Config] ContextMemory MCP 注入失败: {e}")
     
     def _build_skills_prompt(self) -> str:
         """构建 skills 系统提示"""

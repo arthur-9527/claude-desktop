@@ -784,8 +784,40 @@ class TaskAgent:
                     )
 
             logger.debug(f"[TaskAgent] 已同步到 DB: session={sdk_sid}")
+            
+            # 4. 保存跨 session 记忆索引（供 AI 自主检索）
+            self._save_context_memory(
+                sdk_sid=sdk_sid,
+                prompt=prompt,
+                num_turns=result.metadata.get("num_turns", 1),
+                tool_calls=result.metadata.get("tool_calls", []),
+            )
         except Exception as e:
             logger.warning(f"[TaskAgent] 同步 DB 失败: {e}")
+    
+    def _save_context_memory(
+        self,
+        sdk_sid: str,
+        prompt: str,
+        num_turns: int,
+        tool_calls: list,
+    ) -> None:
+        """保存跨 session 上下文记忆索引
+        
+        条件：对话轮数 >= 2 且有可提取的关键词（由 save_memory_index 内部判断）
+        """
+        try:
+            from .context_memory import save_memory_index
+            
+            tool_names = list({tc.get("tool", "") for tc in tool_calls if tc.get("tool")})
+            save_memory_index(
+                session_id=sdk_sid,
+                summary=prompt[:500] if prompt else "",  # 首条用户 prompt 作为摘要
+                message_count=num_turns,
+                tool_names=tool_names,
+            )
+        except Exception as e:
+            logger.warning(f"[TaskAgent] 保存 context_memory 失败: {e}")
 
     # ===== 会话状态查询 =====
     
@@ -935,10 +967,11 @@ class TaskAgent:
     ) -> bool:
         """删除会话
         
-        删除 SDK 存储的会话记录以及本地 SessionManager 中的会话。
+        删除 SDK 存储的会话记录、本地 SessionManager 中的会话、
+        以及数据库中的 sessions / messages / context_memory 记录。
         
         Args:
-            session_id: 会话 ID
+            session_id: 会话 ID（可以是自定义 key 或 SDK UUID）
         
         Returns:
             是否删除成功
@@ -946,8 +979,8 @@ class TaskAgent:
         try:
             from claude_agent_sdk import delete_session as sdk_delete_session
             
-            # 先断开 SessionClient
-            await self.disconnect_client(session_id)
+            # 先断开 SessionClient（同时获取 SDK UUID 用于数据库清理）
+            sdk_sid = await self._disconnect_and_get_sdk_sid(session_id)
             
             # 删除 SDK 会话
             await sdk_delete_session(session_id)
@@ -955,11 +988,49 @@ class TaskAgent:
             # 删除本地会话
             await self._session_manager.delete(session_id)
             
+            # 清理数据库记录
+            self._delete_from_db(sdk_sid or session_id)
+            
             logger.info(f"[TaskAgent] 删除会话: {session_id}")
             return True
         except Exception as e:
             logger.warning(f"[TaskAgent] delete_session 失败: {e}")
             return await self._session_manager.delete(session_id)
+    
+    async def _disconnect_and_get_sdk_sid(self, session_id: str) -> Optional[str]:
+        """断开 SessionClient 并获取 SDK UUID
+        
+        Args:
+            session_id: 会话 ID
+        
+        Returns:
+            SDK 的真实 UUID，或 None
+        """
+        async with self._clients_lock:
+            client = self._session_clients.pop(session_id, None)
+            if client:
+                sdk_sid = client._sdk_session_id
+                try:
+                    await client.disconnect()
+                except Exception:
+                    pass
+                return sdk_sid
+            return None
+    
+    def _delete_from_db(self, sdk_sid: str) -> None:
+        """清理数据库中的 session 相关记录
+        
+        Args:
+            sdk_sid: SDK 的真实 UUID
+        """
+        try:
+            store = get_session_store()
+            store.delete_session(sdk_sid)          # 软删除 sessions 表
+            store.delete_messages(sdk_sid)          # 硬删除 messages 表
+            store.delete_context_memory(sdk_sid)   # 硬删除 context_memory 表
+            logger.info(f"[TaskAgent] 数据库记录已清理: {sdk_sid}")
+        except Exception as e:
+            logger.warning(f"[TaskAgent] 数据库清理失败: {e}")
     
     async def fork_session(
         self,

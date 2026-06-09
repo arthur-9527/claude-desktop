@@ -6,7 +6,7 @@
   },
   "taskAgent": {
     "enabled": true,
-    "maxTurns": 30,
+    "maxTurns": 20,
     "timeout": 300,
     "effort": "medium",
     "permissionMode": "acceptEdits",

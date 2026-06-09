@@ -21,7 +21,7 @@ DB_PATH = DB_DIR / "sessions.db"
 
 # ===== Schema 版本 =====
 
-CURRENT_SCHEMA_VERSION = 1
+CURRENT_SCHEMA_VERSION = 2
 
 # ===== 迁移定义 =====
 
@@ -90,6 +90,28 @@ MIGRATIONS: List[tuple[int, List[str]]] = [
         """
         CREATE INDEX IF NOT EXISTS idx_sessions_active
             ON sessions(is_active, last_modified DESC)
+        """,
+    ]),
+    # 版本 2: 跨 session 上下文记忆表
+    (2, [
+        """
+        CREATE TABLE IF NOT EXISTS context_memory (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id      TEXT NOT NULL UNIQUE,
+            summary         TEXT NOT NULL,
+            keywords        TEXT DEFAULT '[]',
+            message_count   INTEGER DEFAULT 0,
+            tool_names      TEXT DEFAULT '[]',
+            created_at      REAL NOT NULL
+        )
+        """,
+        """
+        CREATE INDEX IF NOT EXISTS idx_memory_keywords
+            ON context_memory(keywords)
+        """,
+        """
+        CREATE INDEX IF NOT EXISTS idx_memory_created
+            ON context_memory(created_at DESC)
         """,
     ]),
 ]
