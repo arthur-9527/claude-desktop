@@ -30,6 +30,7 @@ let uploadedFiles: File[] = [];
 let currentStatusLine: HTMLElement | null = null;   // 当前过程状态行
 let currentApprovalBar: HTMLElement | null = null;  // 当前审批栏
 let currentHtmlContent: string = '';                 // 当前弹窗 HTML 内容（用于新窗口打开）
+let currentSessionId: string | null = null;           // 当前会话 ID（用于多轮对话）
 
 // ===== 初始化 =====
 function init(): void {
@@ -109,11 +110,11 @@ function sendMessage(): void {
   showStatus('⏳ 正在启动...');
 
   // 3. 通过 WebSocket 发送任务
-  console.log('[App] 发送任务:', content);
+  console.log('[App] 发送任务:', content, 'session=', currentSessionId);
   const sent = wsClient.send('task:submit', {
     prompt: content,
-    session_id: null,
-    continue_session: false,
+    session_id: currentSessionId,
+    continue_session: currentSessionId !== null,
     metadata: {},
   });
 
@@ -323,6 +324,12 @@ function registerMessageHandlers(): void {
 
   // 任务结果 → 隐藏过程，显示最终气泡，自动弹出 HTML（首次完成时）
   wsClient.on('task:result', (data) => {
+    // 保存 session_id 用于后续多轮对话
+    if (data.session_id) {
+      currentSessionId = data.session_id as string;
+      console.log('[App] 保存 session_id:', currentSessionId);
+    }
+
     hideStatus();
     removeApprovalBar();
 

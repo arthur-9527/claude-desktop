@@ -39,6 +39,15 @@ class MessageType:
     # 系统相关
     SYSTEM_STATUS = "system:status"        # 系统状态
     SYSTEM_ERROR = "system:error"          # 系统错误
+    
+    # 会话管理
+    SESSION_LIST = "session:list"          # 列出会话
+    SESSION_INFO = "session:info"          # 会话信息
+    SESSION_MESSAGES = "session:messages"  # 会话消息
+    SESSION_DELETE = "session:delete"      # 删除会话
+    SESSION_FORK = "session:fork"          # 分叉会话
+    SESSION_RENAME = "session:rename"      # 重命名会话
+    SESSION_TAG = "session:tag"            # 标记会话
 
 
 class LogLevel(str, Enum):
@@ -158,6 +167,7 @@ class TaskResultData:
     error: Optional[str] = None
     duration_ms: float = 0.0
     num_turns: int = 0
+    session_id: Optional[str] = None
     
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)

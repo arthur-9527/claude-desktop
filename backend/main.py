@@ -77,6 +77,7 @@ class BackendApp:
         try:
             from .agent import TaskAgent, get_task_agent
             from .websocket_hook import WebSocketHook
+            from .message_types import MessageType
 
             self._agent = get_task_agent()
             await self._agent.start()
@@ -91,6 +92,36 @@ class BackendApp:
 
             # 注册任务处理器
             self._server.set_task_handler(self._handle_task_submit)
+
+            # 注册 session 管理处理器
+            ws_manager.register_message_handler(
+                MessageType.SESSION_LIST,
+                self._handle_session_list,
+            )
+            ws_manager.register_message_handler(
+                MessageType.SESSION_INFO,
+                self._handle_session_info,
+            )
+            ws_manager.register_message_handler(
+                MessageType.SESSION_MESSAGES,
+                self._handle_session_messages,
+            )
+            ws_manager.register_message_handler(
+                MessageType.SESSION_DELETE,
+                self._handle_session_delete,
+            )
+            ws_manager.register_message_handler(
+                MessageType.SESSION_FORK,
+                self._handle_session_fork,
+            )
+            ws_manager.register_message_handler(
+                MessageType.SESSION_RENAME,
+                self._handle_session_rename,
+            )
+            ws_manager.register_message_handler(
+                MessageType.SESSION_TAG,
+                self._handle_session_tag,
+            )
 
             logger.info("[BackendApp] TaskAgent 已启动")
         except ImportError as e:
@@ -131,7 +162,10 @@ class BackendApp:
         continue_session = data.get("continue_session", False)
         metadata = data.get("metadata", {})
 
-        logger.info(f"[BackendApp] 收到任务: prompt={prompt[:50]}...")
+        logger.info(
+            f"[BackendApp] 收到任务: prompt={prompt[:50]}..., "
+            f"session={session_id}, continue={continue_session}"
+        )
 
         try:
             from .message_types import TaskResultData
@@ -165,6 +199,7 @@ class BackendApp:
                 error=result.error,
                 duration_ms=result.duration_ms,
                 num_turns=result.num_turns,
+                session_id=result.session_id,
             )
             await ws_manager.broadcast_task_result(result_data)
 
@@ -182,6 +217,185 @@ class BackendApp:
                 error=f"任务执行异常: {e}",
                 details={"task_id": task_id},
             )
+
+    # ===== Session 管理处理器 =====
+
+    async def _handle_session_list(self, data: dict) -> None:
+        """列出会话"""
+        ws_manager = get_ws_manager()
+        if not self._agent:
+            await ws_manager.broadcast_system_error(error="Agent 未启动")
+            return
+
+        try:
+            directory = data.get("directory")
+            limit = data.get("limit", 50)
+            offset = data.get("offset", 0)
+
+            sessions = await self._agent.list_sessions(
+                directory=directory,
+                limit=limit,
+                offset=offset,
+            )
+
+            from .message_types import WSMessage, MessageType
+            msg = WSMessage(
+                type=MessageType.SESSION_LIST,
+                data={"sessions": sessions},
+            ).to_json()
+            await ws_manager.broadcast(msg)
+
+        except Exception as e:
+            logger.exception(f"[BackendApp] session:list 失败: {e}")
+            await ws_manager.broadcast_system_error(error=f"列出会话失败: {e}")
+
+    async def _handle_session_info(self, data: dict) -> None:
+        """获取会话信息"""
+        ws_manager = get_ws_manager()
+        if not self._agent:
+            await ws_manager.broadcast_system_error(error="Agent 未启动")
+            return
+
+        try:
+            session_id = data.get("session_id", "")
+            directory = data.get("directory")
+
+            info = await self._agent.get_session_info(
+                session_id=session_id,
+                directory=directory,
+            )
+
+            from .message_types import WSMessage, MessageType
+            msg = WSMessage(
+                type=MessageType.SESSION_INFO,
+                data={"session_id": session_id, "info": info},
+            ).to_json()
+            await ws_manager.broadcast(msg)
+
+        except Exception as e:
+            logger.exception(f"[BackendApp] session:info 失败: {e}")
+            await ws_manager.broadcast_system_error(error=f"获取会话信息失败: {e}")
+
+    async def _handle_session_messages(self, data: dict) -> None:
+        """获取会话消息"""
+        ws_manager = get_ws_manager()
+        if not self._agent:
+            await ws_manager.broadcast_system_error(error="Agent 未启动")
+            return
+
+        try:
+            session_id = data.get("session_id", "")
+            directory = data.get("directory")
+
+            messages = await self._agent.get_session_messages(
+                session_id=session_id,
+                directory=directory,
+            )
+
+            from .message_types import WSMessage, MessageType
+            msg = WSMessage(
+                type=MessageType.SESSION_MESSAGES,
+                data={"session_id": session_id, "messages": messages},
+            ).to_json()
+            await ws_manager.broadcast(msg)
+
+        except Exception as e:
+            logger.exception(f"[BackendApp] session:messages 失败: {e}")
+            await ws_manager.broadcast_system_error(error=f"获取会话消息失败: {e}")
+
+    async def _handle_session_delete(self, data: dict) -> None:
+        """删除会话"""
+        ws_manager = get_ws_manager()
+        if not self._agent:
+            await ws_manager.broadcast_system_error(error="Agent 未启动")
+            return
+
+        try:
+            session_id = data.get("session_id", "")
+            success = await self._agent.delete_session(session_id)
+
+            from .message_types import WSMessage, MessageType
+            msg = WSMessage(
+                type=MessageType.SESSION_DELETE,
+                data={"session_id": session_id, "success": success},
+            ).to_json()
+            await ws_manager.broadcast(msg)
+
+        except Exception as e:
+            logger.exception(f"[BackendApp] session:delete 失败: {e}")
+            await ws_manager.broadcast_system_error(error=f"删除会话失败: {e}")
+
+    async def _handle_session_fork(self, data: dict) -> None:
+        """分叉会话"""
+        ws_manager = get_ws_manager()
+        if not self._agent:
+            await ws_manager.broadcast_system_error(error="Agent 未启动")
+            return
+
+        try:
+            session_id = data.get("session_id", "")
+            new_session_id = await self._agent.fork_session(session_id)
+
+            from .message_types import WSMessage, MessageType
+            msg = WSMessage(
+                type=MessageType.SESSION_FORK,
+                data={
+                    "session_id": session_id,
+                    "new_session_id": new_session_id,
+                    "success": new_session_id is not None,
+                },
+            ).to_json()
+            await ws_manager.broadcast(msg)
+
+        except Exception as e:
+            logger.exception(f"[BackendApp] session:fork 失败: {e}")
+            await ws_manager.broadcast_system_error(error=f"分叉会话失败: {e}")
+
+    async def _handle_session_rename(self, data: dict) -> None:
+        """重命名会话"""
+        ws_manager = get_ws_manager()
+        if not self._agent:
+            await ws_manager.broadcast_system_error(error="Agent 未启动")
+            return
+
+        try:
+            session_id = data.get("session_id", "")
+            new_name = data.get("name", "")
+            success = await self._agent.rename_session(session_id, new_name)
+
+            from .message_types import WSMessage, MessageType
+            msg = WSMessage(
+                type=MessageType.SESSION_RENAME,
+                data={"session_id": session_id, "name": new_name, "success": success},
+            ).to_json()
+            await ws_manager.broadcast(msg)
+
+        except Exception as e:
+            logger.exception(f"[BackendApp] session:rename 失败: {e}")
+            await ws_manager.broadcast_system_error(error=f"重命名会话失败: {e}")
+
+    async def _handle_session_tag(self, data: dict) -> None:
+        """标记会话"""
+        ws_manager = get_ws_manager()
+        if not self._agent:
+            await ws_manager.broadcast_system_error(error="Agent 未启动")
+            return
+
+        try:
+            session_id = data.get("session_id", "")
+            tag = data.get("tag", "")
+            success = await self._agent.tag_session(session_id, tag)
+
+            from .message_types import WSMessage, MessageType
+            msg = WSMessage(
+                type=MessageType.SESSION_TAG,
+                data={"session_id": session_id, "tag": tag, "success": success},
+            ).to_json()
+            await ws_manager.broadcast(msg)
+
+        except Exception as e:
+            logger.exception(f"[BackendApp] session:tag 失败: {e}")
+            await ws_manager.broadcast_system_error(error=f"标记会话失败: {e}")
 
     async def run_forever(self) -> None:
         """运行直到收到停止信号"""
