@@ -190,6 +190,44 @@ class TaskAgentConfig:
         return self.claude_dir_path / "settings.json"
     
     @property
+    def persona_file_path(self) -> Path:
+        """persona.md 角色定义文件路径"""
+        return self.claude_dir_path / "persona.md"
+    
+    @property
+    def preferences_file_path(self) -> Path:
+        """preferences.md 用户喜好文件路径"""
+        return self.claude_dir_path / "preferences.md"
+    
+    @staticmethod
+    def _read_md_body(path: Path) -> str:
+        """读取 Markdown 文件的正文部分（跳过 YAML frontmatter）
+        
+        如果文件不存在或读取失败，返回空字符串。
+        """
+        if not path.exists():
+            return ""
+        try:
+            content = path.read_text(encoding="utf-8")
+        except Exception:
+            return ""
+        
+        # 跳过 YAML frontmatter（--- ... ---）
+        if content.startswith("---"):
+            end_idx = content.find("---", 3)
+            if end_idx != -1:
+                return content[end_idx + 3:].strip()
+        return content.strip()
+    
+    def _load_persona_prompt(self) -> str:
+        """加载 persona.md 角色提示词"""
+        return self._read_md_body(self.persona_file_path)
+    
+    def _load_preferences_prompt(self) -> str:
+        """加载 preferences.md 用户喜好提示词"""
+        return self._read_md_body(self.preferences_file_path)
+    
+    @property
     def effective_cwd(self) -> str:
         """有效工作目录 - 默认使用 backend/ 目录
         
@@ -223,6 +261,8 @@ class TaskAgentConfig:
         self._inject_skills_mcp(mcp_servers, options)
         # 注入 context_memory MCP 服务器（跨 session 记忆检索）
         self._inject_context_memory_mcp(mcp_servers, options)
+        # 注入 user_prefs MCP 服务器（用户偏好记录）
+        self._inject_user_prefs_mcp(mcp_servers, options)
         
         if mcp_servers:
             options["mcp_servers"] = mcp_servers
@@ -231,6 +271,18 @@ class TaskAgentConfig:
         prompt_parts = []
         if self.system_prompt:
             prompt_parts.append(self.system_prompt)
+        
+        # 注入 persona.md 角色定义（最高优先级）
+        persona_prompt = self._load_persona_prompt()
+        if persona_prompt:
+            prompt_parts.append(persona_prompt)
+            logger.info(f"[Config] 已加载 persona.md ({len(persona_prompt)} 字符)")
+        
+        # 注入 preferences.md 用户喜好
+        preferences_prompt = self._load_preferences_prompt()
+        if preferences_prompt:
+            prompt_parts.append(preferences_prompt)
+            logger.info(f"[Config] 已加载 preferences.md ({len(preferences_prompt)} 字符)")
         
         # 注入 skills 系统提示
         skills_prompt = self._build_skills_prompt()
@@ -292,6 +344,29 @@ class TaskAgentConfig:
         except Exception as e:
             logger.warning(f"[Config] ContextMemory MCP 注入失败: {e}")
     
+    def _inject_user_prefs_mcp(self, mcp_servers: Dict[str, Any], options: Dict[str, Any]) -> None:
+        """注入 user_prefs MCP 工具
+        
+        暴露 prefs_set / prefs_get / prefs_list 工具，让 AI 自行记录和检索用户偏好。
+        """
+        try:
+            from .user_prefs import create_user_prefs_server
+            prefs_server = create_user_prefs_server()
+            if prefs_server:
+                mcp_servers["user_prefs"] = prefs_server
+                # 自动批准 prefs 工具（纯记录操作，无副作用）
+                prefs_tool_names = [
+                    "mcp__user_prefs__prefs_set",
+                    "mcp__user_prefs__prefs_get",
+                    "mcp__user_prefs__prefs_list",
+                ]
+                for name in prefs_tool_names:
+                    if name not in options["allowed_tools"]:
+                        options["allowed_tools"].append(name)
+                logger.debug("[Config] UserPrefs MCP 工具已注入")
+        except Exception as e:
+            logger.warning(f"[Config] UserPrefs MCP 注入失败: {e}")
+    
     def _build_skills_prompt(self) -> str:
         """构建 skills 系统提示"""
         try:
@@ -308,6 +383,14 @@ class TaskAgentConfig:
         """
         # 强制 SDK 使用 backend/.claude 作为配置根目录
         os.environ["CLAUDE_CONFIG_DIR"] = str(self.claude_dir_path.absolute())
+        
+        # 初始化用户偏好缓存（从 preferences.md 加载到内存）
+        try:
+            from .user_prefs import init_prefs
+            init_prefs()
+            logger.info("[Config] 用户偏好缓存已初始化")
+        except Exception as e:
+            logger.warning(f"[Config] 用户偏好初始化失败: {e}")
         
         if self.auth_token:
             os.environ["ANTHROPIC_AUTH_TOKEN"] = self.auth_token
