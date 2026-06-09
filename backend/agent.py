@@ -42,6 +42,7 @@ from .config import get_config, TaskAgentConfig
 from .session_manager import SessionManager, get_session_manager
 from .hooks import AgentHook, HookManager, LoggingHook
 from .skill_tools import init_skills, build_skills_system_prompt
+from .session_store import SessionStore, get_session_store
 
 
 class SessionClient:
@@ -694,6 +695,9 @@ class TaskAgent:
             if result.success:
                 await self._session_manager.add_message(session_id, "assistant", result.content)
             
+            # 同步到数据库（持久化）
+            self._sync_to_db(client, prompt, result)
+            
             # 钩子：任务完成
             await self._hooks.on_task_complete(task_id, result)
             
@@ -718,6 +722,71 @@ class TaskAgent:
             # Step 6: 设置会话为空闲
             await self._session_manager.set_idle(session_id)
     
+    def _sync_to_db(
+        self,
+        client: "SessionClient",
+        prompt: str,
+        result: "TaskResult",
+    ) -> None:
+        """将本轮对话同步到数据库（持久化）"""
+        try:
+            store = get_session_store()
+            sdk_sid = client._sdk_session_id or result.metadata.get("session_id")
+
+            if not sdk_sid:
+                return
+
+            now = time.time()
+
+            # 1. 同步 session 元数据
+            store.upsert_session({
+                "session_id": sdk_sid,
+                "summary": prompt[:200] if prompt else "",
+                "first_prompt": prompt,
+                "last_modified": now,
+                "created_at": result.metadata.get("created_at", now),
+                "total_turns": result.metadata.get("num_turns", 1),
+                "total_cost_usd": result.metadata.get("total_cost_usd", 0.0),
+                "metadata": result.metadata,
+            })
+
+            # 2. 保存 user 消息
+            store.save_message(
+                session_id=sdk_sid,
+                msg_type="user",
+                role="user",
+                content=prompt,
+                turn_index=result.metadata.get("num_turns", 1) - 1,
+            )
+
+            # 3. 保存 assistant 消息（仅工具调用和最终回复，不保存思考过程）
+            if result.success:
+                tool_calls = result.metadata.get("tool_calls", [])
+
+                # 工具调用
+                for tc in tool_calls:
+                    store.save_message(
+                        session_id=sdk_sid,
+                        msg_type="tool_use",
+                        role="assistant",
+                        content=json.dumps(tc, ensure_ascii=False),
+                        turn_index=result.metadata.get("num_turns", 1),
+                    )
+
+                # 最终回复
+                if result.content:
+                    store.save_message(
+                        session_id=sdk_sid,
+                        msg_type="assistant",
+                        role="assistant",
+                        content=result.content,
+                        turn_index=result.metadata.get("num_turns", 1),
+                    )
+
+            logger.debug(f"[TaskAgent] 已同步到 DB: session={sdk_sid}")
+        except Exception as e:
+            logger.warning(f"[TaskAgent] 同步 DB 失败: {e}")
+
     # ===== 会话状态查询 =====
     
     async def get_session_status(self, session_id: str) -> SessionStatus:

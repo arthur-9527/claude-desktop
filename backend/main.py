@@ -22,6 +22,8 @@ from loguru import logger
 
 from .server import BackendServer, create_server
 from .ws_manager import get_ws_manager
+from .db import init_db, close_db
+from .session_store import get_session_store
 
 
 class BackendApp:
@@ -277,25 +279,75 @@ class BackendApp:
             await ws_manager.broadcast_system_error(error=f"获取会话信息失败: {e}")
 
     async def _handle_session_messages(self, data: dict) -> None:
-        """获取会话消息"""
+        """获取会话消息（优先从数据库读取）"""
         ws_manager = get_ws_manager()
-        if not self._agent:
-            await ws_manager.broadcast_system_error(error="Agent 未启动")
-            return
 
         try:
             session_id = data.get("session_id", "")
-            directory = data.get("directory")
+            if not session_id:
+                await ws_manager.broadcast_system_error(error="缺少 session_id")
+                return
 
-            messages = await self._agent.get_session_messages(
-                session_id=session_id,
-                directory=directory,
-            )
+            # 优先从数据库读取（快速）
+            store = get_session_store()
+            msgs = store.get_messages(session_id)
 
+            # 如果数据库中有数据，直接返回
+            if msgs:
+                logger.info(
+                    f"[BackendApp] session:messages 从DB读取: "
+                    f"session={session_id}, count={len(msgs)}"
+                )
+                from .message_types import WSMessage, MessageType
+                msg = WSMessage(
+                    type=MessageType.SESSION_MESSAGES,
+                    data={"session_id": session_id, "messages": msgs},
+                ).to_json()
+                await ws_manager.broadcast(msg)
+                return
+
+            # 数据库中没有，尝试从 SDK 读取并同步到 DB
+            if self._agent:
+                directory = data.get("directory")
+                sdk_messages = await self._agent.get_session_messages(
+                    session_id=session_id,
+                    directory=directory,
+                )
+                if sdk_messages:
+                    # 转换 SDK 格式为 store 格式并同步
+                    store_msgs = []
+                    for m in sdk_messages:
+                        msg_type = m.get("type", "user")
+                        msg_content = ""
+                        if isinstance(m.get("message"), str):
+                            msg_content = m["message"]
+                        elif isinstance(m.get("message"), dict):
+                            msg_content = m["message"].get("content", "")
+                            if not msg_content:
+                                msg_content = json.dumps(m["message"], ensure_ascii=False)
+
+                        store_msgs.append({
+                            "uuid": m.get("uuid"),
+                            "type": msg_type,
+                            "role": "user" if msg_type == "user" else "assistant",
+                            "content": msg_content,
+                            "raw_message": json.dumps(m.get("message"), ensure_ascii=False) if isinstance(m.get("message"), dict) else None,
+                        })
+                    store.save_messages_batch(session_id, store_msgs)
+
+                from .message_types import WSMessage, MessageType
+                msg = WSMessage(
+                    type=MessageType.SESSION_MESSAGES,
+                    data={"session_id": session_id, "messages": sdk_messages},
+                ).to_json()
+                await ws_manager.broadcast(msg)
+                return
+
+            # 没有任何数据
             from .message_types import WSMessage, MessageType
             msg = WSMessage(
                 type=MessageType.SESSION_MESSAGES,
-                data={"session_id": session_id, "messages": messages},
+                data={"session_id": session_id, "messages": []},
             ).to_json()
             await ws_manager.broadcast(msg)
 
@@ -455,9 +507,16 @@ async def main():
 
     _setup_windows_event_loop_fix()
 
+    # 初始化数据库
+    init_db()
+
     app = BackendApp(port=port, host=host, auto_approve_tools=auto_approve)
     await app.start()
-    await app.run_forever()
+
+    try:
+        await app.run_forever()
+    finally:
+        close_db()
 
 
 if __name__ == "__main__":

@@ -109,6 +109,8 @@ function setupEventListeners(): void {
   newSessionBtn.addEventListener('click', () => {
     currentSessionId = null;
     console.log('[App] 创建新会话');
+    clearMessages();
+    hideStatus();
     showStatus('✨ 新会话已创建');
     removeWelcome();
   });
@@ -431,7 +433,10 @@ function registerMessageHandlers(): void {
         historyPanel.classList.remove('open');
         console.log('[App] 切换到会话:', sesId);
         removeWelcome();
-        showStatus('🕐 已切换到历史会话');
+        // 清空当前消息区并加载历史消息
+        clearMessages();
+        showStatus('🔄 加载历史消息...');
+        wsClient.send('session:messages', { session_id: sesId });
       });
       item.appendChild(cb);
       item.appendChild(body);
@@ -469,6 +474,12 @@ function registerMessageHandlers(): void {
     setTimeout(() => {
       wsClient.send('session:list', { limit: 50 });
     }, 300);
+  });
+
+  // 会话消息历史 → 渲染气泡
+  wsClient.on('session:messages', (data) => {
+    const msgs = (data.messages as Array<Record<string, unknown>>) || [];
+    renderHistoryMessages(msgs);
   });
 
   // 会话删除结果 → 刷新列表
@@ -553,6 +564,53 @@ function settleSelectAll(): void {
 function removeWelcome(): void {
   const welcome = messagesContainer.querySelector('.welcome');
   if (welcome) welcome.remove();
+}
+
+/** 清空消息区（不含欢迎消息） */
+function clearMessages(): void {
+  const bubbles = messagesContainer.querySelectorAll('.message');
+  bubbles.forEach(b => b.remove());
+}
+
+/** 渲染历史消息列表 */
+function renderHistoryMessages(msgs: Array<Record<string, unknown>>): void {
+  hideStatus();
+  if (!msgs || msgs.length === 0) {
+    showStatus('📭 该会话无消息记录');
+    return;
+  }
+  console.log('[App] 渲染历史消息:', msgs.length, '条');
+
+  msgs.forEach((m) => {
+    const msgType = (m.type as string) || 'user';
+    const content = (m.content as string) || '';
+    const role = (m.role as string) || 'user';
+
+    if (!content && msgType !== 'thinking') return;
+
+    if (role === 'user' || msgType === 'user') {
+      addUserBubble(content);
+    } else if (msgType === 'tool_use') {
+      // 工具调用
+      const div = document.createElement('div');
+      div.className = 'message assistant tool-msg';
+      let toolLabel = content;
+      try {
+        const tc = JSON.parse(content);
+        toolLabel = `🔧 ${tc.tool || '工具'}`;
+      } catch { /* use raw */ }
+      div.innerHTML = `
+        <div class="message-avatar">🔧</div>
+        <div class="message-content"><small>${escapeHtml(toolLabel.slice(0, 120))}</small></div>
+      `;
+      messagesContainer.appendChild(div);
+    } else {
+      // assistant / tool_result / result
+      addAssistantBubble(content);
+    }
+  });
+
+  showStatus('🕐 历史消息加载完成');
 }
 
 function scrollToBottom(): void {
