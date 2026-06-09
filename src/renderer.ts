@@ -111,7 +111,7 @@ function setupEventListeners(): void {
     console.log('[App] 创建新会话');
     clearMessages();
     hideStatus();
-    showStatus('✨ 新会话已创建');
+    showStatus('新会话已创建');
     removeWelcome();
   });
 
@@ -133,7 +133,7 @@ function sendMessage(): void {
   addUserBubble(content, uploadedFiles.map(f => f.name));
 
   // 2. 显示过程状态行
-  showStatus('⏳ 正在启动...');
+  showStatus('正在启动...');
 
   // 3. 通过 WebSocket 发送任务
   console.log('[App] 发送任务:', content, 'session=', currentSessionId);
@@ -146,7 +146,7 @@ function sendMessage(): void {
 
   if (!sent) {
     console.error('[App] ❌ WS 未连接，消息未发送！');
-    showStatus('❌ 未连接到后端，请检查后端是否运行');
+    showStatus('未连接到后端，请检查后端是否运行');
   }
 
   // 清空输入
@@ -163,7 +163,7 @@ function addUserBubble(text: string, files?: string[]): HTMLElement {
 
   const avatar = document.createElement('div');
   avatar.className = 'message-avatar';
-  avatar.textContent = '👤';
+  avatar.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>';
 
   const contentDiv = document.createElement('div');
   contentDiv.className = 'message-content';
@@ -172,7 +172,7 @@ function addUserBubble(text: string, files?: string[]): HTMLElement {
     files.forEach(name => {
       const att = document.createElement('div');
       att.className = 'file-attachment';
-      att.innerHTML = `<span class="file-icon">📄</span><span>${name}</span>`;
+      att.innerHTML = `<span class="file-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px;vertical-align:middle"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg></span><span>${name}</span>`;
       contentDiv.appendChild(att);
     });
   }
@@ -197,7 +197,7 @@ function addAssistantBubble(text: string, panelHtml?: Record<string, unknown>): 
 
   const avatar = document.createElement('div');
   avatar.className = 'message-avatar';
-  avatar.textContent = '🤖';
+  avatar.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>';
 
   const contentDiv = document.createElement('div');
   contentDiv.className = 'message-content';
@@ -212,7 +212,7 @@ function addAssistantBubble(text: string, panelHtml?: Record<string, unknown>): 
   if (panelHtml && panelHtml.html) {
     const btn = document.createElement('button');
     btn.className = 'view-html-btn';
-    btn.textContent = '📄 查看页面';
+    btn.textContent = '查看页面';
     btn.addEventListener('click', () => {
       showHtmlPopup(panelHtml.html as string);
     });
@@ -264,12 +264,12 @@ function showApprovalBar(data: Record<string, unknown>): void {
   currentApprovalBar = document.createElement('div');
   currentApprovalBar.className = 'approval-bar';
   currentApprovalBar.innerHTML = `
-    <div class="approval-header">⚠️ ${escapeHtml(title)}</div>
+    <div class="approval-header">${escapeHtml(title)}</div>
     <div class="approval-tool">工具: <strong>${escapeHtml(toolName)}</strong></div>
     <div class="approval-detail">${escapeHtml(content)}</div>
     <div class="approval-actions">
-      <button class="approval-btn approve" data-id="${escapeHtml(id)}" data-approved="true">✅ 批准</button>
-      <button class="approval-btn reject" data-id="${escapeHtml(id)}" data-approved="false">❌ 拒绝</button>
+      <button class="approval-btn approve" data-id="${escapeHtml(id)}" data-approved="true">批准</button>
+      <button class="approval-btn reject" data-id="${escapeHtml(id)}" data-approved="false">拒绝</button>
     </div>
   `;
 
@@ -279,14 +279,14 @@ function showApprovalBar(data: Record<string, unknown>): void {
   currentApprovalBar.querySelector('.approve')?.addEventListener('click', () => {
     wsClient.send('approval:response', { id, approved: true });
     removeApprovalBar();
-    showStatus('⏳ 继续执行...');
+    showStatus('继续执行...');
   });
 
   currentApprovalBar.querySelector('.reject')?.addEventListener('click', () => {
     wsClient.send('approval:response', { id, approved: false });
     removeApprovalBar();
     hideStatus();
-    addAssistantBubble('⛔ 工具调用已被拒绝。');
+    addAssistantBubble('工具调用已被拒绝。');
   });
 }
 
@@ -345,7 +345,7 @@ function registerMessageHandlers(): void {
   // 审批取消（后端超时）
   wsClient.on('approval:cancel', () => {
     removeApprovalBar();
-    showStatus('⏳ 继续执行...');
+    showStatus('继续执行...');
   });
 
   // 任务结果 → 隐藏过程，显示最终气泡，自动弹出 HTML（首次完成时）
@@ -371,7 +371,7 @@ function registerMessageHandlers(): void {
       if (duration > 0) {
         const meta = document.createElement('div');
         meta.className = 'bubble-meta';
-        meta.textContent = `⏱ ${(duration / 1000).toFixed(1)}s`;
+        meta.textContent = `${(duration / 1000).toFixed(1)}s`;
         bubble.querySelector('.message-content')?.appendChild(meta);
       }
 
@@ -381,7 +381,7 @@ function registerMessageHandlers(): void {
       }
     } else {
       const error = (data.error as string) || '未知错误';
-      addAssistantBubble(`❌ 执行失败: ${error}`);
+      addAssistantBubble(`执行失败: ${error}`);
     }
   });
 
@@ -435,7 +435,7 @@ function registerMessageHandlers(): void {
         removeWelcome();
         // 清空当前消息区并加载历史消息
         clearMessages();
-        showStatus('🔄 加载历史消息...');
+        showStatus('加载历史消息...');
         wsClient.send('session:messages', { session_id: sesId });
       });
       item.appendChild(cb);
@@ -501,7 +501,7 @@ function registerMessageHandlers(): void {
     hideStatus();
     removeApprovalBar();
     const error = (data.error as string) || '系统错误';
-    addAssistantBubble(`⚠️ 系统错误: ${error}`);
+    addAssistantBubble(`系统错误: ${error}`);
   });
 }
 
@@ -511,36 +511,36 @@ function registerMessageHandlers(): void {
  * 将后端 log message 转换为自然的过程描述
  */
 function formatLogMessage(msg: string): string {
-  if (!msg) return '⏳ 处理中...';
+  if (!msg) return '处理中...';
 
   const lower = msg.toLowerCase();
 
   if (lower.startsWith('thinking') || lower.startsWith('thinking:')) {
-    return '🤔 正在思考...';
+    return '正在思考...';
   }
   if (lower.startsWith('output') || lower.startsWith('output:')) {
     const text = msg.replace(/^output:?\s*/i, '').slice(0, 50);
-    return `💬 ${text}${msg.length > 50 ? '...' : ''}`;
+    return `${text}${msg.length > 50 ? '...' : ''}`;
   }
   if (lower.startsWith('tool result') || lower.startsWith('tool result:')) {
     const text = msg.replace(/^tool result:?\s*/i, '').slice(0, 40);
-    return `📋 ${text}${msg.length > 40 ? '...' : ''}`;
+    return `${text}${msg.length > 40 ? '...' : ''}`;
   }
   if (lower.includes('任务开始')) {
-    return '🚀 正在启动...';
+    return '正在启动...';
   }
   if (lower.includes('任务完成') || lower.includes('执行完成')) {
-    return '✅ 完成！';
+    return '完成！';
   }
   if (lower.includes('任务失败') || lower.includes('任务错误')) {
-    return '❌ 执行出错...';
+    return '执行出错...';
   }
   if (lower.includes('错误') || lower.includes('error')) {
-    return '⚠️ 处理中...';
+    return '处理中...';
   }
 
   // 默认直接截取显示
-  return `⏳ ${msg.slice(0, 40)}${msg.length > 40 ? '...' : ''}`;
+  return `${msg.slice(0, 40)}${msg.length > 40 ? '...' : ''}`;
 }
 
 function escapeHtml(str: string): string {
@@ -576,7 +576,7 @@ function clearMessages(): void {
 function renderHistoryMessages(msgs: Array<Record<string, unknown>>): void {
   hideStatus();
   if (!msgs || msgs.length === 0) {
-    showStatus('📭 该会话无消息记录');
+    showStatus('该会话无消息记录');
     return;
   }
   console.log('[App] 渲染历史消息:', msgs.length, '条');
@@ -597,10 +597,10 @@ function renderHistoryMessages(msgs: Array<Record<string, unknown>>): void {
       let toolLabel = content;
       try {
         const tc = JSON.parse(content);
-        toolLabel = `🔧 ${tc.tool || '工具'}`;
+        toolLabel = `${tc.tool || '工具'}`;
       } catch { /* use raw */ }
       div.innerHTML = `
-        <div class="message-avatar">🔧</div>
+        <div class="message-avatar"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg></div>
         <div class="message-content"><small>${escapeHtml(toolLabel.slice(0, 120))}</small></div>
       `;
       messagesContainer.appendChild(div);
@@ -610,7 +610,7 @@ function renderHistoryMessages(msgs: Array<Record<string, unknown>>): void {
     }
   });
 
-  showStatus('🕐 历史消息加载完成');
+  showStatus('历史消息加载完成');
 }
 
 function scrollToBottom(): void {
@@ -640,9 +640,9 @@ function renderUploadedFiles(): void {
     const div = document.createElement('div');
     div.className = 'upload-file';
     div.innerHTML = `
-      <span>📄</span>
+      <span><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px;vertical-align:middle"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg></span>
       <span>${file.name}</span>
-      <span class="remove-file" data-index="${index}">✕</span>
+      <span class="remove-file" data-index="${index}"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></span>
     `;
     uploadFilesContainer.appendChild(div);
   });

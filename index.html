@@ -51,8 +51,10 @@
       letter-spacing: -0.3px;
     }
     
-    .header-title .logo {
-      font-size: 22px;
+    .header-title .logo svg {
+      width: 22px;
+      height: 22px;
+      display: block;
     }
     
     .header-actions {
@@ -73,8 +75,12 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 13px;
       transition: all 0.15s ease;
+    }
+    .mac-btn svg {
+      width: 15px;
+      height: 15px;
+      display: block;
     }
     
     .mac-btn:hover {
@@ -226,8 +232,10 @@
       display: flex;
     }
     
-    .drop-zone-icon {
-      font-size: 48px;
+    .drop-zone-icon svg {
+      width: 48px;
+      height: 48px;
+      display: block;
     }
     
     .drop-zone-text {
@@ -385,9 +393,13 @@
     }
     
     .settings-empty-icon {
-      font-size: 48px;
       margin-bottom: 12px;
       opacity: 0.5;
+    }
+    .settings-empty-icon svg {
+      width: 48px;
+      height: 48px;
+      display: block;
     }
     
     /* 欢迎消息 */
@@ -403,8 +415,13 @@
     }
     
     .welcome-icon {
-      font-size: 64px;
       margin-bottom: 16px;
+      opacity: 0.6;
+    }
+    .welcome-icon svg {
+      width: 64px;
+      height: 64px;
+      display: block;
     }
     
     .welcome-title {
@@ -763,22 +780,22 @@
     <!-- 标题栏 -->
     <div class="header">
       <div class="header-title">
-        <span class="logo">🤖</span>
+        <span class="logo"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></span>
         <span>AI 助手</span>
         <span class="ws-indicator error" id="ws-indicator" title="WebSocket 连接状态"></span>
       </div>
       <div class="header-actions">
-        <button class="mac-btn new-session" id="new-session-btn" title="新建会话">+</button>
-        <button class="mac-btn history" id="history-btn" title="历史会话">🕐</button>
-        <button class="mac-btn settings" id="settings-btn" title="设置">⚙️</button>
-        <button class="mac-btn minimize" id="minimize-btn" title="最小化 (Alt+L)">−</button>
+        <button class="mac-btn new-session" id="new-session-btn" title="新建会话"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>
+        <button class="mac-btn history" id="history-btn" title="历史会话"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></button>
+        <button class="mac-btn settings" id="settings-btn" title="设置"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg></button>
+        <button class="mac-btn minimize" id="minimize-btn" title="最小化 (Alt+L)"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg></button>
       </div>
     </div>
     
     <!-- 消息区域 -->
     <div class="messages-container" id="messages">
       <div class="welcome">
-        <div class="welcome-icon">🤖</div>
+        <div class="welcome-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></div>
         <div class="welcome-title">你好！我是 AI 助手</div>
         <div class="welcome-desc">我可以帮助你回答问题、编写代码、分析文件等。<br>请在下方输入你的问题开始对话。</div>
       </div>
@@ -797,27 +814,27 @@
           rows="1"
         ></textarea>
         <div class="input-actions">
-          <button class="input-btn" id="upload-btn" title="上传文件">📂</button>
-          <button class="input-btn send" id="send-btn" title="发送">↑</button>
+          <button class="input-btn" id="upload-btn" title="上传文件"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></button>
+          <button class="input-btn send" id="send-btn" title="发送"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg></button>
         </div>
       </div>
     </div>
     
     <!-- 拖拽区域 -->
     <div class="drop-zone" id="drop-zone">
-      <div class="drop-zone-icon">📁</div>
+      <div class="drop-zone-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19a4.5 4.5 0 0 0 0-9h-1.3A7 7 0 1 0 4 16.3"/><polyline points="12 12 12 18"/><polyline points="9 15 12 12 15 15"/></svg></div>
       <div class="drop-zone-text">拖拽文件到此处上传</div>
     </div>
     
     <!-- 设置面板 -->
     <div class="settings-panel" id="settings-panel">
       <div class="settings-header">
-        <h2>⚙️ 设置</h2>
-        <button class="mac-btn" id="close-settings-btn">✕</button>
+        <h2><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px;vertical-align:middle;margin-right:6px"><circle cx="12" cy="12" r="3"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>设置</h2>
+        <button class="mac-btn" id="close-settings-btn"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       </div>
       <div class="settings-content">
         <div class="settings-empty">
-          <div class="settings-empty-icon">⚙️</div>
+          <div class="settings-empty-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg></div>
           <div>暂无设置项</div>
         </div>
       </div>
@@ -826,8 +843,8 @@
     <!-- 历史面板 -->
     <div class="history-panel" id="history-panel">
       <div class="settings-header">
-        <h2>🕐 历史会话</h2>
-        <button class="mac-btn" id="close-history-btn">✕</button>
+        <h2><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px;vertical-align:middle;margin-right:6px"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>历史会话</h2>
+        <button class="mac-btn" id="close-history-btn"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       </div>
       <div class="history-list" id="history-list">
         <div class="history-empty">正在加载...</div>

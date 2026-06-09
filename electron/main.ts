@@ -185,6 +185,9 @@ function createWindow(): void {
 
   const config = loadConfig();
 
+  // 窗口任务栏图标
+  const appIconPath = path.join(__dirname, '..', 'assets', 'icons', 'icon.png');
+
   mainWindow = new BrowserWindow({
     width: sidebarWidth,
     height: screenHeight,
@@ -192,6 +195,7 @@ function createWindow(): void {
     y: 0,
     frame: false,
     transparent: true,
+    icon: appIconPath,
     alwaysOnTop: config.alwaysOnTop ?? false,
     resizable: false,
     skipTaskbar: false,
@@ -224,7 +228,14 @@ function createWindow(): void {
 }
 
 function createTray(): void {
-  const icon = nativeImage.createFromDataURL('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAABHNCSVQICAgIfAhkiAAAAAlwSFlzAAAAdgAAAHYBTnsmCAAAABl0RVh0U29mdHdhcmUAd3d3Lmlua3NjYXBlLm9yZ5vuPBoAAACtSURBVDiNpZMxCsJAEEXfJoWFrkDwBHoCj+IJPIWtN/AWeANv4w18AwfgyS9QaGJjY5PYRRFCKhUy0Lz5G9zFu7PrsvMGDMEWYAFSAGLb5QpIKeACVHAaOQEtoBJsAtRwBtSBDdAPzjcQdWAWJIEG0AI64K06iZgHG3ANOALV4BSsgXNQC06BLaAFdKADtIBVfANXwCMwBdbACNgtA/+xBf2wHj9gDn8h1wKYAGdAu7kGPlHPhu8MOPUPfRwDzjdGdnMzAQAAAAASUVORK5CYII=');
+  // 加载托栏图标 PNG 文件
+  const trayIconPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'assets', 'icons', 'tray-icon.png')
+    : path.join(__dirname, '..', 'assets', 'icons', 'tray-icon.png');
+  const icon = nativeImage.createFromPath(trayIconPath);
+  if (icon.isEmpty()) {
+    console.warn('[Main] Tray icon not found at:', trayIconPath);
+  }
 
   tray = new Tray(icon);
   updateTrayMenu();
@@ -242,7 +253,7 @@ function updateTrayMenu(): void {
     },
     { type: 'separator' },
     {
-      label: config.openAtLogin ? '☑ 开机自启动' : '☐ 开机自启动',
+      label: config.openAtLogin ? '[x] 开机自启动' : '[ ] 开机自启动',
       click: () => {
         const newConfig = loadConfig();
         newConfig.openAtLogin = !newConfig.openAtLogin;
@@ -253,7 +264,7 @@ function updateTrayMenu(): void {
     },
     { type: 'separator' },
     {
-      label: config.alwaysOnTop ? '☑ 窗口置顶' : '☐ 窗口置顶',
+      label: config.alwaysOnTop ? '[x] 窗口置顶' : '[ ] 窗口置顶',
       click: () => {
         const newConfig = loadConfig();
         newConfig.alwaysOnTop = !newConfig.alwaysOnTop;
