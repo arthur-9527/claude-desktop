@@ -27,3 +27,8 @@ npm-debug.log*
 
 # temp files
 temp/
+.claude
+
+# python
+__pycache__/
+*.pyc   
