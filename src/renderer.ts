@@ -24,6 +24,14 @@ const settingsBtn = document.getElementById('settings-btn')!;
 const settingsPanel = document.getElementById('settings-panel')!;
 const closeSettingsBtn = document.getElementById('close-settings-btn')!;
 const minimizeBtn = document.getElementById('minimize-btn')!;
+const historyBtn = document.getElementById('history-btn')!;
+const historyPanel = document.getElementById('history-panel')!;
+const closeHistoryBtn = document.getElementById('close-history-btn')!;
+const historyList = document.getElementById('history-list')!;
+const historySelectAll = document.getElementById('history-select-all') as HTMLInputElement;
+const historyCancelBtn = document.getElementById('history-cancel-btn')!;
+const historyDeleteBtn = document.getElementById('history-delete-btn')!;
+const newSessionBtn = document.getElementById('new-session-btn')!;
 
 // ===== 状态 =====
 let uploadedFiles: File[] = [];
@@ -89,6 +97,22 @@ function setupEventListeners(): void {
   // 设置面板
   settingsBtn.addEventListener('click', () => settingsPanel.classList.add('open'));
   closeSettingsBtn.addEventListener('click', () => settingsPanel.classList.remove('open'));
+
+  // 历史面板
+  historyBtn.addEventListener('click', () => {
+    historyPanel.classList.add('open');
+    wsClient.send('session:list', { limit: 50 });
+  });
+  closeHistoryBtn.addEventListener('click', () => historyPanel.classList.remove('open'));
+
+  // 新建会话
+  newSessionBtn.addEventListener('click', () => {
+    currentSessionId = null;
+    console.log('[App] 创建新会话');
+    showStatus('✨ 新会话已创建');
+    removeWelcome();
+  });
+
   minimizeBtn.addEventListener('click', () => {
     window.electronAPI?.toggleWindow();
   });
@@ -367,6 +391,91 @@ function registerMessageHandlers(): void {
     }
   });
 
+  // 历史会话列表
+  wsClient.on('session:list', (data) => {
+    const sessions = (data.sessions as Array<Record<string, unknown>>) || [];
+    historySelectAll.checked = false;
+    updateDeleteButton();
+    if (sessions.length === 0) {
+      historyList.innerHTML = '<div class="history-empty">暂无历史会话</div>';
+      return;
+    }
+    historyList.innerHTML = '';
+    sessions.forEach((s) => {
+      const sesId = s.session_id as string;
+      const title = (s.summary as string) || (s.first_prompt as string) || '无标题';
+      const mtime = s.last_modified as number || 0;
+      const timeStr = mtime ? new Date(mtime).toLocaleString('zh-CN') : '';
+
+      const item = document.createElement('div');
+      item.className = 'history-item' + (sesId === currentSessionId ? ' active' : '');
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.className = 'history-item-checkbox';
+      cb.dataset.sessionId = sesId;
+      cb.addEventListener('click', (e) => {
+        e.stopPropagation();
+        updateDeleteButton();
+        settleSelectAll();
+      });
+      const body = document.createElement('div');
+      body.className = 'history-item-body';
+      body.innerHTML = `
+        <div class="history-item-title">${escapeHtml(title.slice(0, 60))}</div>
+        <div class="history-item-meta">
+          <span>${timeStr}</span>
+        </div>
+      `;
+      body.addEventListener('click', () => {
+        currentSessionId = sesId;
+        historyPanel.classList.remove('open');
+        console.log('[App] 切换到会话:', sesId);
+        removeWelcome();
+        showStatus('🕐 已切换到历史会话');
+      });
+      item.appendChild(cb);
+      item.appendChild(body);
+      historyList.appendChild(item);
+    });
+  });
+
+  // 全选/取消全选
+  historySelectAll.addEventListener('change', () => {
+    const checked = historySelectAll.checked;
+    historyList.querySelectorAll<HTMLInputElement>('.history-item-checkbox').forEach((cb) => {
+      cb.checked = checked;
+    });
+    updateDeleteButton();
+  });
+
+  // 取消按钮
+  historyCancelBtn.addEventListener('click', () => {
+    historySelectAll.checked = false;
+    historyList.querySelectorAll<HTMLInputElement>('.history-item-checkbox').forEach((cb) => {
+      cb.checked = false;
+    });
+    historyPanel.classList.remove('open');
+    updateDeleteButton();
+  });
+
+  // 删除选中
+  historyDeleteBtn.addEventListener('click', () => {
+    const checked = historyList.querySelectorAll<HTMLInputElement>('.history-item-checkbox:checked');
+    if (checked.length === 0) return;
+    checked.forEach((cb) => {
+      wsClient.send('session:delete', { session_id: cb.dataset.sessionId });
+    });
+    // 延迟刷新列表
+    setTimeout(() => {
+      wsClient.send('session:list', { limit: 50 });
+    }, 300);
+  });
+
+  // 会话删除结果 → 刷新列表
+  wsClient.on('session:delete', () => {
+    wsClient.send('session:list', { limit: 50 });
+  });
+
   // 系统状态
   wsClient.on('system:status', (data) => {
     const status = data.status as string;
@@ -427,6 +536,18 @@ function escapeHtml(str: string): string {
   const div = document.createElement('div');
   div.textContent = str;
   return div.innerHTML;
+}
+
+function updateDeleteButton(): void {
+  const count = historyList.querySelectorAll<HTMLInputElement>('.history-item-checkbox:checked').length;
+  historyDeleteBtn.textContent = `删除选中 (${count})`;
+  historyDeleteBtn.disabled = count === 0;
+}
+
+function settleSelectAll(): void {
+  const all = historyList.querySelectorAll<HTMLInputElement>('.history-item-checkbox');
+  const checked = historyList.querySelectorAll<HTMLInputElement>('.history-item-checkbox:checked');
+  historySelectAll.checked = all.length > 0 && checked.length === all.length;
 }
 
 function removeWelcome(): void {

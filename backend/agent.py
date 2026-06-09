@@ -443,7 +443,7 @@ class TaskAgent:
         """获取或创建 SessionClient
         
         Args:
-            session_id: 会话 ID
+            session_id: 会话 ID（可以是自定义 key 或 SDK UUID）
         
         Returns:
             SessionClient 实例
@@ -459,6 +459,16 @@ class TaskAgent:
             
             # 创建新的 SessionClient
             options_dict = self._config.to_sdk_options()
+            
+            # 如果 session_id 是 SDK UUID，设置 resume 以加载历史上下文
+            import re
+            UUID_RE = re.compile(
+                r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+                re.IGNORECASE,
+            )
+            if UUID_RE.match(session_id):
+                options_dict['resume'] = session_id
+                logger.info(f"[TaskAgent] 恢复历史会话: {session_id}")
             
             client = SessionClient(
                 session_id=session_id,
