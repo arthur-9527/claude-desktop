@@ -32,8 +32,16 @@ const historySelectAll = document.getElementById('history-select-all') as HTMLIn
 const historyCancelBtn = document.getElementById('history-cancel-btn')!;
 const historyDeleteBtn = document.getElementById('history-delete-btn')!;
 const newSessionBtn = document.getElementById('new-session-btn')!;
+const modelSelector = document.getElementById('model-selector')!;
+const modelCurrent = document.getElementById('model-current')!;
+const modelDropdown = document.getElementById('model-dropdown')!;
 
-// ===== 状态 =====
+// ===== 模型状态 =====
+let currentModel: string = '';
+let availableModels: string[] = [];
+let modelDropdownOpen = false;
+
+// ===== 一般状态 =====
 let uploadedFiles: File[] = [];
 let currentStatusLine: HTMLElement | null = null;   // 当前过程状态行
 let currentApprovalBar: HTMLElement | null = null;  // 当前审批栏
@@ -56,6 +64,12 @@ function bindWsStatus(): void {
       connected: 'WebSocket 已连接',
       error: 'WebSocket 断开',
     }[status];
+
+    // WS 连接成功后请求模型列表
+    if (status === 'connected') {
+      console.log('[App] WS 已连接，请求模型列表...');
+      wsClient.send('model:list', {});
+    }
   });
 }
 
@@ -68,6 +82,17 @@ function setupEventListeners(): void {
       e.preventDefault();
       sendMessage();
     }
+  });
+
+  // 模型切换 — 点击弹出/收回下拉菜单
+  modelCurrent.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleModelDropdown();
+  });
+
+  // 点击页面其他地方关闭下拉
+  document.addEventListener('click', () => {
+    if (modelDropdownOpen) closeModelDropdown();
   });
 
   // 自动调整输入框高度
@@ -136,12 +161,14 @@ function sendMessage(): void {
   showStatus('正在启动...');
 
   // 3. 通过 WebSocket 发送任务
-  console.log('[App] 发送任务:', content, 'session=', currentSessionId);
+  console.log('[App] 发送任务:', content, 'session=', currentSessionId, 'model=', currentModel);
   const sent = wsClient.send('task:submit', {
     prompt: content,
     session_id: currentSessionId,
     continue_session: currentSessionId !== null,
-    metadata: {},
+    metadata: {
+      model: currentModel || undefined,
+    },
   });
 
   if (!sent) {
@@ -503,6 +530,80 @@ function registerMessageHandlers(): void {
     const error = (data.error as string) || '系统错误';
     addAssistantBubble(`系统错误: ${error}`);
   });
+
+  // 模型列表 → 填充自定义下拉菜单
+  wsClient.on('model:list', (data) => {
+    const models = (data.models as string[]) || [];
+    const configuredModel = (data.current as string) || '';
+
+    console.log('[App] 收到模型列表:', models, '配置默认:', configuredModel);
+
+    availableModels = models;
+
+    // 恢复用户上次选择的模型
+    const savedModel = localStorage.getItem('selected-model');
+
+    if (models.length === 0) {
+      currentModel = '';
+      modelCurrent.textContent = '无可用模型';
+      return;
+    }
+
+    // 确定选中值
+    currentModel = savedModel || configuredModel || models[0];
+    if (!models.includes(currentModel)) {
+      currentModel = models[0];
+      localStorage.removeItem('selected-model');
+    }
+
+    // 更新显示
+    updateModelDisplay();
+    console.log('[App] 模型下拉已填充，选中:', currentModel);
+  });
+}
+
+// ===== 模型下拉菜单交互 =====
+
+function toggleModelDropdown(): void {
+  if (modelDropdownOpen) {
+    closeModelDropdown();
+  } else {
+    openModelDropdown();
+  }
+}
+
+function openModelDropdown(): void {
+  // 重建选项
+  modelDropdown.innerHTML = '';
+  availableModels.forEach((m) => {
+    const div = document.createElement('div');
+    div.className = 'model-option' + (m === currentModel ? ' active' : '');
+    div.textContent = m;
+    div.addEventListener('click', (e) => {
+      e.stopPropagation();
+      selectModel(m);
+    });
+    modelDropdown.appendChild(div);
+  });
+  modelDropdown.classList.add('open');
+  modelDropdownOpen = true;
+}
+
+function closeModelDropdown(): void {
+  modelDropdown.classList.remove('open');
+  modelDropdownOpen = false;
+}
+
+function selectModel(model: string): void {
+  currentModel = model;
+  localStorage.setItem('selected-model', model);
+  closeModelDropdown();
+  updateModelDisplay();
+  console.log('[App] 切换模型:', model);
+}
+
+function updateModelDisplay(): void {
+  modelCurrent.textContent = currentModel || '选择模型';
 }
 
 // ===== 工具函数 =====

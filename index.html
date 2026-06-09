@@ -211,6 +211,74 @@
       border-top: 1px solid rgba(255, 255, 255, 0.08);
     }
     
+    /* 模型选择 — 纯文本 + 弹出菜单 */
+    .model-selector {
+      position: relative;
+      margin-top: 6px;
+      font-size: 11px;
+    }
+    
+    .model-current {
+      display: inline-block;
+      color: rgba(255, 255, 255, 0.35);
+      cursor: pointer;
+      user-select: none;
+      transition: color 0.15s;
+    }
+    
+    .model-current:hover {
+      color: rgba(255, 255, 255, 0.6);
+    }
+    
+    .model-current::after {
+      content: '';
+      display: inline-block;
+      width: 0;
+      height: 0;
+      margin-left: 4px;
+      vertical-align: middle;
+      border-left: 3px solid transparent;
+      border-right: 3px solid transparent;
+      border-top: 4px solid rgba(255, 255, 255, 0.35);
+    }
+    
+    .model-dropdown {
+      display: none;
+      position: absolute;
+      bottom: 100%;
+      left: 0;
+      margin-bottom: 4px;
+      background: #2a2a2a;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 8px;
+      padding: 4px 0;
+      min-width: 140px;
+      z-index: 300;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    }
+    
+    .model-dropdown.open {
+      display: block;
+    }
+    
+    .model-option {
+      padding: 5px 12px;
+      font-size: 11px;
+      color: rgba(255, 255, 255, 0.7);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.1s;
+    }
+    
+    .model-option:hover {
+      background: rgba(0, 122, 255, 0.2);
+      color: #fff;
+    }
+    
+    .model-option.active {
+      color: #007AFF;
+    }
+    
     /* 拖拽区域 */
     .drop-zone {
       display: none;
@@ -817,6 +885,10 @@
           <button class="input-btn" id="upload-btn" title="上传文件"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></button>
           <button class="input-btn send" id="send-btn" title="发送"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg></button>
         </div>
+      </div>
+      <div class="model-selector" id="model-selector">
+        <span class="model-current" id="model-current">加载中...</span>
+        <div class="model-dropdown" id="model-dropdown"></div>
       </div>
     </div>
     

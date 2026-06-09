@@ -440,11 +440,16 @@ class TaskAgent:
     
     # ===== 客户端管理 =====
     
-    async def get_or_create_client(self, session_id: str) -> SessionClient:
+    async def get_or_create_client(
+        self,
+        session_id: str,
+        model_override: Optional[str] = None,
+    ) -> SessionClient:
         """获取或创建 SessionClient
         
         Args:
             session_id: 会话 ID（可以是自定义 key 或 SDK UUID）
+            model_override: 可选的模型覆盖（如果不同于当前 client 的模型则重建）
         
         Returns:
             SessionClient 实例
@@ -452,14 +457,28 @@ class TaskAgent:
         async with self._clients_lock:
             if session_id in self._session_clients:
                 client = self._session_clients[session_id]
-                # 检查连接是否还活着
+                # 检查连接是否还活着，以及模型是否匹配
                 if client.is_connected:
-                    return client
-                # 连接已断开，移除并重建
-                del self._session_clients[session_id]
+                    current_model = client.options_dict.get("model", "")
+                    if model_override and current_model and model_override != current_model:
+                        # 模型变了，断开旧 client 重建
+                        logger.info(
+                            f"[TaskAgent] 模型切换: {current_model} -> {model_override}, "
+                            f"session={session_id}"
+                        )
+                        await client.disconnect()
+                        del self._session_clients[session_id]
+                    else:
+                        return client
+                else:
+                    # 连接已断开，移除并重建
+                    del self._session_clients[session_id]
             
             # 创建新的 SessionClient
             options_dict = self._config.to_sdk_options()
+            # 应用模型覆盖
+            if model_override:
+                options_dict["model"] = model_override
             
             # 如果 session_id 是 SDK UUID，设置 resume 以加载历史上下文
             import re
@@ -507,6 +526,7 @@ class TaskAgent:
         session_id: Optional[str] = None,
         continue_session: bool = False,
         metadata: Optional[Dict[str, Any]] = None,
+        model_override: Optional[str] = None,
     ) -> Tuple[str, asyncio.Future]:
         """提交任务（异步接口）
         
@@ -517,6 +537,7 @@ class TaskAgent:
             session_id: 会话 ID（可选，用于多轮对话）
             continue_session: 是否继续上一轮会话（同一 session_id）
             metadata: 任务元数据（可选）
+            model_override: 可选的模型覆盖（用于模型切换）
         
         Returns:
             (task_id, future): 任务 ID 和结果 Future
@@ -544,11 +565,13 @@ class TaskAgent:
             continue_session=continue_session,
             metadata=metadata or {},
             future=future,
+            model_override=model_override,
         ))
         
         logger.info(
             f"[TaskAgent] 任务已提交: {task_id[:8]}..., "
             f"session={session_id}, continue={continue_session}"
+            + (f", model={model_override}" if model_override else "")
         )
         
         return task_id, future
@@ -641,6 +664,7 @@ class TaskAgent:
         continue_session: bool,
         metadata: Dict[str, Any],
         future: asyncio.Future,
+        model_override: Optional[str] = None,
     ) -> None:
         """在指定会话中执行任务
         
@@ -651,6 +675,7 @@ class TaskAgent:
             continue_session: 是否继续会话
             metadata: 任务元数据
             future: 结果 Future
+            model_override: 可选的模型覆盖
         """
         start_time = time.time()
         
@@ -680,8 +705,8 @@ class TaskAgent:
         await self._hooks.on_task_start(task_id, prompt)
         
         try:
-            # Step 4: 获取或创建 SessionClient（持久连接）
-            client = await self.get_or_create_client(session_id)
+            # Step 4: 获取或创建 SessionClient（持久连接，支持模型覆盖）
+            client = await self.get_or_create_client(session_id, model_override=model_override)
             
             # Step 5: 执行
             result = await client.execute(

@@ -40,6 +40,9 @@ class MessageType:
     SYSTEM_STATUS = "system:status"        # 系统状态
     SYSTEM_ERROR = "system:error"          # 系统错误
     
+    # 模型管理
+    MODEL_LIST = "model:list"              # 获取模型列表
+    
     # 会话管理
     SESSION_LIST = "session:list"          # 列出会话
     SESSION_INFO = "session:info"          # 会话信息

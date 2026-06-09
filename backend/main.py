@@ -17,6 +17,7 @@ import os
 import signal
 import sys
 import logging
+import json
 
 from loguru import logger
 
@@ -124,6 +125,10 @@ class BackendApp:
                 MessageType.SESSION_TAG,
                 self._handle_session_tag,
             )
+            ws_manager.register_message_handler(
+                MessageType.MODEL_LIST,
+                self._handle_model_list,
+            )
 
             logger.info("[BackendApp] TaskAgent 已启动")
         except ImportError as e:
@@ -164,6 +169,11 @@ class BackendApp:
         continue_session = data.get("continue_session", False)
         metadata = data.get("metadata", {})
 
+        # 提取前端选择的模型
+        model_override = data.get("metadata", {}).get("model")
+        if model_override:
+            logger.info(f"[BackendApp] 前端指定模型: {model_override}")
+
         logger.info(
             f"[BackendApp] 收到任务: prompt={prompt[:50]}..., "
             f"session={session_id}, continue={continue_session}"
@@ -177,6 +187,7 @@ class BackendApp:
                 session_id=session_id,
                 continue_session=continue_session,
                 metadata=metadata,
+                model_override=model_override,
             )
 
             asyncio.create_task(self._wait_for_result(task_id, future))
@@ -448,6 +459,76 @@ class BackendApp:
         except Exception as e:
             logger.exception(f"[BackendApp] session:tag 失败: {e}")
             await ws_manager.broadcast_system_error(error=f"标记会话失败: {e}")
+
+    # ===== 模型列表处理器 =====
+
+    async def _handle_model_list(self, data: dict) -> None:
+        """获取可用模型列表
+
+        从配置的 ANTHROPIC_BASE_URL/v1/models 获取模型列表，
+        并通过 WebSocket 返回给前端。
+        """
+        ws_manager = get_ws_manager()
+        config = self._agent._config if self._agent else None
+
+        try:
+            import urllib.request
+            import urllib.error
+
+            base_url = config.base_url if config else ""
+            auth_token = config.auth_token if config else ""
+            current_model = config.model if config else ""
+
+            if not base_url:
+                # 无 base_url，返回默认列表
+                fallback_models = ["deepseek-v4-pro"]
+                if current_model and current_model not in fallback_models:
+                    fallback_models.insert(0, current_model)
+                from .message_types import WSMessage, MessageType
+                msg = WSMessage(
+                    type=MessageType.MODEL_LIST,
+                    data={
+                        "models": fallback_models,
+                        "current": current_model,
+                    },
+                ).to_json()
+                await ws_manager.broadcast(msg)
+                return
+
+            url = f"{base_url.rstrip('/')}/v1/models"
+            req = urllib.request.Request(url)
+            req.add_header("Authorization", f"Bearer {auth_token}")
+
+            logger.info(f"[BackendApp] 请求模型列表: {url}")
+
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                body = json.loads(resp.read().decode())
+                # 格式: {"data": [{"id": "model-name", ...}], "object": "list"}
+                raw_models = body.get("data", [])
+                models = [m["id"] for m in raw_models if isinstance(m, dict) and m.get("id")]
+
+            logger.info(f"[BackendApp] 模型列表: {len(models)} 个模型")
+
+            from .message_types import WSMessage, MessageType
+            msg = WSMessage(
+                type=MessageType.MODEL_LIST,
+                data={
+                    "models": models,
+                    "current": current_model,
+                },
+            ).to_json()
+            await ws_manager.broadcast(msg)
+
+        except urllib.error.URLError as e:
+            logger.warning(f"[BackendApp] 获取模型列表网络错误: {e}")
+            await ws_manager.broadcast_system_error(
+                error=f"获取模型列表失败（网络错误）: {e}"
+            )
+        except Exception as e:
+            logger.exception(f"[BackendApp] 获取模型列表异常: {e}")
+            await ws_manager.broadcast_system_error(
+                error=f"获取模型列表失败: {e}"
+            )
 
     async def run_forever(self) -> None:
         """运行直到收到停止信号"""
