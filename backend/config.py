@@ -80,34 +80,12 @@ class TaskAgentConfig:
         self._load_from_env()            # 环境变量优先级最高
     
     def _detect_claude_dir(self) -> str:
-        """自动检测 .claude 目录
+        """获取 .claude 目录
         
-        检测顺序：
-        1. backend/.claude（当前模块目录）
-        2. .claude（当前工作目录）
-        3. ~/.claude（用户主目录）
+        桌面助手固定使用 backend/.claude 作为唯一配置目录。
         """
-        # 1. backend/.claude
-        backend_dir = Path(__file__).parent
-        backend_claude = backend_dir / ".claude"
-        if backend_claude.exists():
-            logger.info(f"[Config] 使用 backend/.claude: {backend_claude}")
-            return str(backend_claude)
-        
-        # 2. .claude（当前工作目录）
-        cwd_claude = Path.cwd() / ".claude"
-        if cwd_claude.exists():
-            logger.info(f"[Config] 使用 cwd/.claude: {cwd_claude}")
-            return str(cwd_claude)
-        
-        # 3. ~/.claude
-        home_claude = Path.home() / ".claude"
-        if home_claude.exists():
-            logger.info(f"[Config] 使用 ~/.claude: {home_claude}")
-            return str(home_claude)
-        
-        # 默认使用 backend/.claude（即使不存在）
-        logger.info(f"[Config] 使用默认 backend/.claude: {backend_claude}")
+        backend_claude = Path(__file__).parent / ".claude"
+        logger.info(f"[Config] 配置目录: {backend_claude}")
         return str(backend_claude)
     
     def _load_from_env(self) -> None:
@@ -213,8 +191,13 @@ class TaskAgentConfig:
     
     @property
     def effective_cwd(self) -> str:
-        """有效工作目录"""
-        return self.cwd or os.getcwd()
+        """有效工作目录 - 默认使用 backend/ 目录
+        
+        SDK 的 list_sessions / get_session_messages 等函数需要 directory 参数
+        来定位 session 文件所在的 project 子目录。这里固定指向 backend/ 确保
+        与 CLAUDE_CONFIG_DIR 一致。
+        """
+        return self.cwd or str(Path(__file__).parent)
     
     # ===== SDK Options 构建 =====
     
@@ -292,7 +275,14 @@ class TaskAgentConfig:
             return ""
     
     def setup_env(self) -> None:
-        """设置环境变量（供 SDK 读取）"""
+        """设置环境变量（供 SDK 读取）
+        
+        重要：设置 CLAUDE_CONFIG_DIR 强制 SDK 使用 backend/.claude 存储 sessions，
+        避免在项目根目录下创建 .claude 目录。
+        """
+        # 强制 SDK 使用 backend/.claude 作为配置根目录
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.claude_dir_path.absolute())
+        
         if self.auth_token:
             os.environ["ANTHROPIC_AUTH_TOKEN"] = self.auth_token
         elif self.api_key:
