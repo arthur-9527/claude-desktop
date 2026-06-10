@@ -15,6 +15,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openHtmlPopup: (html: string) => ipcRenderer.invoke('open-html-popup', html),
   closeHtmlPopup: () => ipcRenderer.invoke('close-html-popup'),
 
+  // 图片预览弹窗（独立窗口）
+  openImagePopup: (args: { base64: string; format: string; width: number; height: number }) =>
+    ipcRenderer.invoke('open-image-popup', args),
+  closeImagePopup: () => ipcRenderer.invoke('close-image-popup'),
+
   // ===== 桌面控制 API =====
 
   // 截图

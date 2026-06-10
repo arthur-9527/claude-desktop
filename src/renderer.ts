@@ -261,6 +261,7 @@ async function sendMessage(): Promise<void> {
   const imageInfos = uploadedImages.map(img => ({
     imageId: img.imageId,
     thumbnail: img.thumbnail,
+    base64: img.base64,
     width: img.width,
     height: img.height,
     format: img.format,
@@ -315,7 +316,7 @@ async function sendMessage(): Promise<void> {
 function addUserBubble(
   text: string,
   files?: string[],
-  images?: Array<{ imageId: string; thumbnail: string; width: number; height: number; format: string }>
+  images?: Array<{ imageId: string; thumbnail: string; base64?: string; width: number; height: number; format: string }>
 ): HTMLElement {
   const div = document.createElement('div');
   div.className = 'message user';
@@ -341,6 +342,12 @@ function addUserBubble(
       el.style.height = 'auto';
       el.loading = 'lazy';
       el.title = '点击查看原图';
+      el.dataset.imageId = img.imageId;
+      el.dataset.width = String(img.width);
+      el.dataset.height = String(img.height);
+      if (img.base64) {
+        el.dataset.base64 = img.base64;
+      }
       el.addEventListener('click', () => {
         requestImageView(img.imageId);
       });
@@ -401,6 +408,9 @@ function addAssistantBubble(text: string, panelHtml?: Record<string, unknown>, i
       el.style.height = 'auto';
       el.loading = 'lazy';
       el.title = '点击查看原图';
+      el.dataset.imageId = img.imageId;
+      el.dataset.width = String(img.width);
+      el.dataset.height = String(img.height);
       el.addEventListener('click', () => {
         requestImageView(img.imageId);
       });
@@ -534,20 +544,29 @@ let imagePreviewOverlay: HTMLElement | null = null;
 
 /** 直接显示图片预览（无需后端请求） */
 function requestImageView(imageId: string): void {
-  // 在当前消息气泡中查找对应图片的 thumbnail
+  // 在当前消息气泡中查找对应图片元素
   const imgEl = document.querySelector(`img[data-image-id="${imageId}"]`) as HTMLImageElement;
-  if (imgEl && imgEl.src) {
-    // 从 src 提取 base64 数据
-    const src = imgEl.src;
-    const parts = src.split(';base64,');
-    if (parts.length === 2) {
-      const base64 = parts[1];
-      const fmtMatch = src.match(/data:image\/(\w+);/);
-      const fmt = fmtMatch ? fmtMatch[1] : 'webp';
-      const w = parseInt(imgEl.getAttribute('data-width') || '0');
-      const h = parseInt(imgEl.getAttribute('data-height') || '0');
-      showImagePreview(base64, fmt, w, h);
+  if (imgEl) {
+    // 优先使用 dataset 中的原图 base64（用户上传的图片才有）
+    if (imgEl.dataset.base64) {
+      const fmt = imgEl.src.match(/data:image\/(\w+);/)?.[1] || 'jpeg';
+      const w = parseInt(imgEl.dataset.width || '0');
+      const h = parseInt(imgEl.dataset.height || '0');
+      showImagePreview(imgEl.dataset.base64, fmt, w, h);
       return;
+    }
+    // 回退：从 src（缩略图）提取 base64
+    if (imgEl.src) {
+      const parts = imgEl.src.split(';base64,');
+      if (parts.length === 2) {
+        const base64 = parts[1];
+        const fmtMatch = imgEl.src.match(/data:image\/(\w+);/);
+        const fmt = fmtMatch ? fmtMatch[1] : 'webp';
+        const w = parseInt(imgEl.dataset.width || '0');
+        const h = parseInt(imgEl.dataset.height || '0');
+        showImagePreview(base64, fmt, w, h);
+        return;
+      }
     }
   }
   // 回退：从上传缓冲区查找
@@ -584,36 +603,11 @@ function handleImagePreviewEsc(e: KeyboardEvent): void {
   }
 }
 
-/** 显示图片预览（直接传入 base64） */
+/** 显示图片预览——优先使用 Electron 独立窗口（与 HTML 弹窗一致） */
 function showImagePreview(base64Data: string, format: string, width: number, height: number): void {
-  if (!imagePreviewOverlay) {
-    imagePreviewOverlay = document.createElement('div');
-    imagePreviewOverlay.className = 'image-preview-overlay';
-    document.body.appendChild(imagePreviewOverlay);
-
-    imagePreviewOverlay.addEventListener('click', (e) => {
-      if (e.target === imagePreviewOverlay) {
-        removeImagePreview();
-      }
-    });
-    document.addEventListener('keydown', handleImagePreviewEsc);
-  }
-
-  const sizeInfo = (width > 0 && height > 0) ? `${width} × ${height}` : '';
-  imagePreviewOverlay.innerHTML = `
-    <div class="image-preview-close" id="image-preview-close">
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-    </div>
-    ${sizeInfo ? `<div class="image-preview-info">${sizeInfo}</div>` : ''}
-    <img class="image-preview-img" src="data:image/${format};base64,${base64Data}" alt="图片预览" />
-  `;
-
-  const closeBtn = imagePreviewOverlay.querySelector('#image-preview-close');
-  if (closeBtn) {
-    closeBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      removeImagePreview();
-    });
+  if (window.electronAPI?.openImagePopup) {
+    window.electronAPI.openImagePopup({ base64: base64Data, format, width, height });
+    return;
   }
 }
 

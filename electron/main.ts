@@ -10,6 +10,7 @@ const nutjs = require('@nut-tree-fork/nut-js');
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let htmlPopupWindow: BrowserWindow | null = null;
+let imagePopupWindow: BrowserWindow | null = null;
 let configPath: string = '';
 
 // ===== 后端管理 =====
@@ -367,6 +368,68 @@ function closeHtmlPopup(): void {
   }
 }
 
+// ===== 图片预览弹窗（独立窗口） =====
+
+function openImagePopup(base64: string, format: string, width: number, height: number): void {
+  if (imagePopupWindow && !imagePopupWindow.isDestroyed()) {
+    imagePopupWindow.close();
+  }
+
+  const { width: screenWidth, height: screenHeight } = screen.getPrimaryDisplay().workAreaSize;
+  const maxW = Math.min(screenWidth * 0.9, width || 1920);
+  const maxH = Math.min(screenHeight * 0.85, height || 1080);
+
+  imagePopupWindow = new BrowserWindow({
+    width: Math.round(maxW),
+    height: Math.round(maxH),
+    x: Math.round((screenWidth - maxW) / 2),
+    y: Math.round((screenHeight - maxH) / 2),
+    frame: false,
+    alwaysOnTop: true,
+    resizable: true,
+    skipTaskbar: false,
+  });
+
+  const sizeInfo = (width > 0 && height > 0) ? `${width} × ${height}` : '';
+  const imgHtml = `
+    <!DOCTYPE html>
+    <html><head><meta charset="utf-8">
+    <style>
+      *{margin:0;padding:0;box-sizing:border-box;}
+      html,body{width:100%;height:100%;overflow:hidden;background:rgba(0,0,0,0.92);display:flex;align-items:center;justify-content:center;}
+      #ip-close{position:fixed;top:12px;right:12px;z-index:99999;width:36px;height:36px;border:none;border-radius:10px;
+        background:rgba(255,255,255,0.15);color:#fff;font-size:16px;cursor:pointer;
+        display:flex;align-items:center;justify-content:center;
+        transition:background 0.15s;font-family:sans-serif;line-height:1;}
+      #ip-close:hover{background:rgba(255,59,48,0.65);}
+      #ip-img{max-width:95%;max-height:92%;border-radius:10px;box-shadow:0 8px 40px rgba(0,0,0,0.5);object-fit:contain;}
+      #ip-info{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);padding:4px 12px;
+        background:rgba(0,0,0,0.5);border-radius:12px;color:rgba(255,255,255,0.55);font-size:11px;letter-spacing:0.3px;font-family:sans-serif;}
+    </style></head><body>
+    <button id="ip-close" onclick="window.close()" title="关闭 (Esc)">✕</button>
+    ${sizeInfo ? '<div id="ip-info">' + sizeInfo + '</div>' : ''}
+    <img id="ip-img" src="data:image/${format};base64,${base64}" alt="图片预览" />
+    </body></html>
+  `;
+
+  imagePopupWindow.loadURL(
+    'data:text/html;charset=utf-8,' + encodeURIComponent(imgHtml)
+  );
+
+  imagePopupWindow.on('closed', () => {
+    imagePopupWindow = null;
+  });
+
+  console.log(`[Main] 🖼️ 图片弹窗已打开: ${width}x${height} ${format}`);
+}
+
+function closeImagePopup(): void {
+  if (imagePopupWindow && !imagePopupWindow.isDestroyed()) {
+    imagePopupWindow.close();
+    imagePopupWindow = null;
+  }
+}
+
 // ===== 桌面控制工具函数 =====
 
 function normalizeToPhysical(normX: number, normY: number): { x: number; y: number } {
@@ -409,6 +472,14 @@ function setupIpcHandlers(): void {
 
   ipcMain.handle('close-html-popup', () => {
     closeHtmlPopup();
+  });
+
+  ipcMain.handle('open-image-popup', (_event, args: { base64: string; format: string; width: number; height: number }) => {
+    openImagePopup(args.base64, args.format, args.width, args.height);
+  });
+
+  ipcMain.handle('close-image-popup', () => {
+    closeImagePopup();
   });
 
   ipcMain.handle('toggle-always-on-top', () => {
