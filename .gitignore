@@ -38,3 +38,5 @@ venv/
 data/
 backend/data/
 backend/__pycache__/*
+*.db
+*.db-*
