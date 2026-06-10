@@ -356,6 +356,9 @@ class TaskAgent:
         # SessionClient 映射（session_id -> SessionClient）
         self._session_clients: Dict[str, SessionClient] = {}
         self._clients_lock = asyncio.Lock()
+
+        # SDK UUID → 自定义 key 的反向映射（用于 delete 时 ID 解析）
+        self._sdk_sid_to_custom_key: Dict[str, str] = {}
         
         # 任务 Futures
         self._task_futures: Dict[str, asyncio.Future] = {}
@@ -443,6 +446,7 @@ class TaskAgent:
                 except Exception as e:
                     logger.warning(f"[TaskAgent] 断开客户端异常: {session_id}, error={e}")
             self._session_clients.clear()
+            self._sdk_sid_to_custom_key.clear()
     
     async def _cleanup_idle_clients_loop(self) -> None:
         """定期清理空闲的客户端连接"""
@@ -466,10 +470,14 @@ class TaskAgent:
                     to_disconnect.append(session_id)
             
             for session_id in to_disconnect:
+                client = self._session_clients.get(session_id)
                 try:
-                    await self._session_clients[session_id].disconnect()
+                    if client:
+                        await client.disconnect()
                 except Exception:
                     pass
+                if client and client._sdk_session_id and client._sdk_session_id != session_id:
+                    self._sdk_sid_to_custom_key.pop(client._sdk_session_id, None)
                 del self._session_clients[session_id]
         
         if to_disconnect:
@@ -848,6 +856,15 @@ class TaskAgent:
                 f"来源={'client._sdk_session_id' if client._sdk_session_id else 'result.metadata'}"
             )
 
+            # 建立 SDK UUID → 自定义 key 的反向映射（用于 delete 时 ID 解析）
+            custom_key = client.session_id
+            if sdk_sid != custom_key:
+                self._sdk_sid_to_custom_key[sdk_sid] = custom_key
+                logger.debug(
+                    f"[TaskAgent] 🔄 _sync_to_db 反向映射: "
+                    f"{sdk_sid} → {custom_key}"
+                )
+
             now = time.time()
 
             # 🔧 修复：查询 DB 中当前 session 已有的消息数量，用于计算正确的 turn_index
@@ -1172,7 +1189,7 @@ class TaskAgent:
                 f"[TaskAgent] 🗑️ delete_session 步骤1: SDK删除 | "
                 f"session_id={session_id}"
             )
-            await sdk_delete_session(session_id)
+            sdk_delete_session(session_id)
             logger.info(
                 f"[TaskAgent] ✅ delete_session SDK删除成功 | "
                 f"session_id={session_id}"
@@ -1212,6 +1229,10 @@ class TaskAgent:
     async def _disconnect_and_get_sdk_sid(self, session_id: str) -> Optional[str]:
         """断开 SessionClient 并获取 SDK UUID
         
+        支持两种 ID 格式：
+        - 自定义 key（如 session_5d03dab0）：直接从 _session_clients 查找
+        - SDK UUID（如 0ca9af47-...）：通过反向映射 _sdk_sid_to_custom_key 查找
+        
         Args:
             session_id: 会话 ID
         
@@ -1219,13 +1240,33 @@ class TaskAgent:
             SDK 的真实 UUID，或 None
         """
         async with self._clients_lock:
+            logger.info(
+                f"[TaskAgent] 🔌 _disconnect_and_get_sdk_sid | "
+                f"session_id={session_id} | "
+                f"_session_clients keys={list(self._session_clients.keys())} | "
+                f"_sdk_sid_to_custom_key keys={list(self._sdk_sid_to_custom_key.keys())}"
+            )
+            
             client = self._session_clients.pop(session_id, None)
+            if not client:
+                # 尝试通过反向映射查找（传入的是 SDK UUID）
+                custom_key = self._sdk_sid_to_custom_key.pop(session_id, None)
+                if custom_key:
+                    logger.info(
+                        f"[TaskAgent] 🔌 反向映射命中: {session_id} → {custom_key}"
+                    )
+                    client = self._session_clients.pop(custom_key, None)
+            
             if client:
-                sdk_sid = client._sdk_session_id
+                sdk_sid = client._sdk_session_id or session_id
+                # 清理反向映射中的旧条目
+                if sdk_sid and sdk_sid in self._sdk_sid_to_custom_key:
+                    self._sdk_sid_to_custom_key.pop(sdk_sid, None)
+                
                 logger.info(
                     f"[TaskAgent] 🔌 _disconnect_and_get_sdk_sid | "
                     f"session_id={session_id} | "
-                    f"sdk_sid={sdk_sid or 'N/A'} | "
+                    f"sdk_sid={sdk_sid} | "
                     f"is_connected={client.is_connected}"
                 )
                 try:
@@ -1240,6 +1281,7 @@ class TaskAgent:
                         f"session_id={session_id} | error={e}"
                     )
                 return sdk_sid
+            
             logger.info(
                 f"[TaskAgent] 🔌 _disconnect_and_get_sdk_sid | "
                 f"session_id={session_id} | "
