@@ -1,14 +1,18 @@
 """
-图片内存缓存
+图片内存缓存 + 数据库持久化
 
-提供基于内存的图片缓存，按 image_id 索引。
-后续将扩展数据库持久化支持。
+双层缓存架构：
+1. 内存层（ImageCache）：LRU-like 热数据缓存，默认 200MB / 1h TTL
+2. 持久层（ImageStore）：SQLite 存储，永久保留
+
+内存缓存命中时直接返回；未命中时回退到数据库读取，并回填内存缓存。
 
 使用方式：
     cache = get_image_cache()
-    cache.set(image_id, base64_data, format="webp")
-    data = cache.get(image_id)
-    cache.delete(image_id)
+    cache.set(image_id, base64_data, format="jpeg")          # 仅内存
+    cache.set_with_persist(image_id, session_id, ...)         # 内存 + DB
+    data = cache.get(image_id)                               # 内存 → DB 回退
+    cache.delete(image_id)                                   # 仅内存
 """
 
 import time
@@ -123,70 +127,162 @@ class ImageCache:
 
         return True
 
+    def set_with_persist(
+        self,
+        image_id: str,
+        session_id: str,
+        base64_data: str,
+        width: int,
+        height: int,
+        thumbnail: str,
+        format: str = "jpeg",
+    ) -> bool:
+        """缓存图片并持久化到数据库
+
+        先写入内存缓存，再写入数据库。数据库写入失败不影响内存缓存。
+
+        Args:
+            image_id: 图片唯一标识
+            session_id: 所属会话 ID
+            base64_data: 图片 Base64 数据（720p原图）
+            width: 原图宽度
+            height: 原图高度
+            thumbnail: 缩略图 Base64（240px）
+            format: 图片格式 (jpeg/webp)
+
+        Returns:
+            是否成功（内存缓存成功即返回 True）
+        """
+        # 1. 先写入内存缓存
+        self.set(image_id, base64_data, width, height, thumbnail, format)
+
+        # 2. 持久化到数据库（惰性导入避免循环依赖）
+        try:
+            from .image_store import get_image_store
+            store = get_image_store()
+            store.save(
+                image_id=image_id,
+                session_id=session_id,
+                base64_data=base64_data,
+                thumbnail=thumbnail,
+                width=width,
+                height=height,
+                format=format,
+            )
+        except Exception as e:
+            logger.warning(f"[ImageCache] 持久化失败（内存缓存仍有效）: id={image_id}, error={e}")
+
+        return True
+
     def get(self, image_id: str) -> Optional[Dict[str, Any]]:
-        """获取缓存图片
-        
+        """获取缓存图片（内存 → DB 回退）
+
+        优先从内存缓存读取；未命中时从数据库加载并回填内存。
+
         Args:
             image_id: 图片 ID
-        
+
         Returns:
             图片数据字典或 None
         """
         cached = self._store.get(image_id)
-        if cached is None:
-            return None
+        if cached is not None:
+            # 检查过期
+            if time.time() - cached.created_at > self._ttl_seconds:
+                self.delete(image_id)
+            else:
+                return {
+                    "image_id": cached.image_id,
+                    "base64_data": cached.base64_data,
+                    "width": cached.width,
+                    "height": cached.height,
+                    "thumbnail": cached.thumbnail,
+                    "format": cached.format,
+                }
 
-        # 检查过期
-        if time.time() - cached.created_at > self._ttl_seconds:
-            self.delete(image_id)
-            return None
+        # 内存未命中 → 从数据库加载
+        try:
+            from .image_store import get_image_store
+            store = get_image_store()
+            row = store.get(image_id)
+            if row is not None:
+                # 回填内存缓存
+                self.set(
+                    image_id=row["image_id"],
+                    base64_data=row["base64_data"],
+                    width=row["width"],
+                    height=row["height"],
+                    thumbnail=row["thumbnail"],
+                    format=row["format"],
+                )
+                logger.debug(f"[ImageCache] 📥 DB 回填内存: id={image_id}")
+                return row
+        except Exception as e:
+            logger.warning(f"[ImageCache] DB 回退加载失败: id={image_id}, error={e}")
 
-        return {
-            "image_id": cached.image_id,
-            "base64_data": cached.base64_data,
-            "width": cached.width,
-            "height": cached.height,
-            "thumbnail": cached.thumbnail,
-            "format": cached.format,
-        }
+        return None
 
     def get_thumbnail(self, image_id: str) -> Optional[str]:
-        """获取缩略图
-        
+        """获取缩略图（内存 → DB 回退）
+
+        优先从内存缓存读取；未命中时从数据库加载缩略图。
+
         Args:
             image_id: 图片 ID
-        
+
         Returns:
             缩略图 Base64 或 None
         """
         cached = self._store.get(image_id)
-        if cached is None:
-            return None
+        if cached is not None:
+            if time.time() - cached.created_at > self._ttl_seconds:
+                self.delete(image_id)
+            else:
+                return cached.thumbnail
 
-        if time.time() - cached.created_at > self._ttl_seconds:
-            self.delete(image_id)
-            return None
+        # 内存未命中 → 从数据库加载缩略图
+        try:
+            from .image_store import get_image_store
+            store = get_image_store()
+            thumb = store.get_thumbnail(image_id)
+            if thumb is not None:
+                logger.debug(f"[ImageCache] 📥 DB 回退缩略图: id={image_id}")
+                return thumb
+        except Exception as e:
+            logger.warning(f"[ImageCache] DB 回退缩略图失败: id={image_id}, error={e}")
 
-        return cached.thumbnail
+        return None
 
     def get_full(self, image_id: str) -> Optional[str]:
-        """获取原图 Base64
-        
+        """获取原图 Base64（内存 → DB 回退）
+
+        优先从内存缓存读取；未命中时从数据库加载原图并回填内存。
+
         Args:
             image_id: 图片 ID
-        
+
         Returns:
             原图 Base64 或 None
         """
         cached = self._store.get(image_id)
-        if cached is None:
-            return None
+        if cached is not None:
+            if time.time() - cached.created_at > self._ttl_seconds:
+                self.delete(image_id)
+            else:
+                return cached.base64_data
 
-        if time.time() - cached.created_at > self._ttl_seconds:
-            self.delete(image_id)
-            return None
+        # 内存未命中 → 从数据库加载完整数据
+        try:
+            from .image_store import get_image_store
+            store = get_image_store()
+            full = store.get_full(image_id)
+            if full is not None:
+                logger.debug(f"[ImageCache] 📥 DB 回退原图: id={image_id}")
+                return full
+        except Exception as e:
+            logger.warning(f"[ImageCache] DB 回退原图失败: id={image_id}, error={e}")
 
-        return cached.base64_data
+        return None
 
     def delete(self, image_id: str) -> bool:
         """删除缓存图片

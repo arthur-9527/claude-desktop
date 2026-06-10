@@ -21,7 +21,7 @@ DB_PATH = DB_DIR / "sessions.db"
 
 # ===== Schema 版本 =====
 
-CURRENT_SCHEMA_VERSION = 2
+CURRENT_SCHEMA_VERSION = 3
 
 # ===== 迁移定义 =====
 
@@ -112,6 +112,30 @@ MIGRATIONS: List[tuple[int, List[str]]] = [
         """
         CREATE INDEX IF NOT EXISTS idx_memory_created
             ON context_memory(created_at DESC)
+        """,
+    ]),
+    # 版本 3: 图片持久化存储表（无 FK，由应用层管理清理）
+    (3, [
+        """
+        CREATE TABLE IF NOT EXISTS images (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            image_id        TEXT NOT NULL UNIQUE,
+            session_id      TEXT NOT NULL,
+            base64_data     TEXT NOT NULL,
+            thumbnail       TEXT NOT NULL,
+            width           INTEGER DEFAULT 0,
+            height          INTEGER DEFAULT 0,
+            format          TEXT DEFAULT 'jpeg',
+            created_at      REAL NOT NULL
+        )
+        """,
+        """
+        CREATE INDEX IF NOT EXISTS idx_images_session
+            ON images(session_id, created_at)
+        """,
+        """
+        CREATE INDEX IF NOT EXISTS idx_images_image_id
+            ON images(image_id)
         """,
     ]),
 ]
@@ -235,7 +259,7 @@ class Database:
         logger.warning("[DB] 重置数据库...")
         tables = [
             "blocks_fts", "messages_fts",
-            "compressed_blocks", "messages", "sessions",
+            "compressed_blocks", "images", "messages", "sessions",
             "schema_version",
         ]
         for table in tables:

@@ -491,6 +491,39 @@ class SessionStore:
             )
             return False
 
+    def delete_images(self, session_id: str) -> int:
+        """删除会话的所有图片记录
+
+        Args:
+            session_id: 会话 ID
+
+        Returns:
+            删除数量
+        """
+        try:
+            count_row = self._db.conn.execute(
+                "SELECT COUNT(*) as cnt FROM images WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+            count = count_row["cnt"] if count_row else 0
+
+            self._db.conn.execute(
+                "DELETE FROM images WHERE session_id = ?",
+                (session_id,),
+            )
+            self._db.conn.commit()
+            logger.info(
+                f"[SessionStore] 🗑️ delete_images | "
+                f"session_id={session_id} | count={count}"
+            )
+            return count
+        except Exception as e:
+            logger.error(
+                f"[SessionStore] ❌ delete_images 失败 | "
+                f"session_id={session_id} | error={e}"
+            )
+            return 0
+
     def delete_messages(self, session_id: str) -> bool:
         """删除会话的所有消息
 

@@ -931,6 +931,28 @@ class TaskAgent:
                 turn_index=user_turn_index,
             )
 
+            # 2.5. 持久化图片到数据库（原图 + 缩略图）
+            if images:
+                from .image_cache import get_image_cache
+                cache = get_image_cache()
+                for img in images:
+                    try:
+                        cache.set_with_persist(
+                            image_id=img.get("image_id", ""),
+                            session_id=sdk_sid,
+                            base64_data=img.get("base64_data", ""),
+                            width=img.get("width", 0),
+                            height=img.get("height", 0),
+                            thumbnail=img.get("thumbnail", ""),
+                            format=img.get("format", "jpeg"),
+                        )
+                        logger.debug(
+                            f"[TaskAgent] 💾 图片已持久化: id={img.get('image_id', '')}, "
+                            f"session={sdk_sid}"
+                        )
+                    except Exception as img_e:
+                        logger.warning(f"[TaskAgent] 图片持久化失败: {img_e}")
+
             # 3. 保存 assistant 消息（仅工具调用和最终回复，不保存思考过程）
             if result.success:
                 tool_calls = result.metadata.get("tool_calls", [])
@@ -1330,6 +1352,17 @@ class TaskAgent:
                 f"sdk_sid={sdk_sid}"
             )
             store.delete_context_memory(sdk_sid)
+            
+            # 4. 硬删除 images 表
+            logger.info(
+                f"[TaskAgent] 🗑️ _delete_from_db 步骤4: images硬删除 | "
+                f"sdk_sid={sdk_sid}"
+            )
+            img_count = store.delete_images(sdk_sid)
+            logger.info(
+                f"[TaskAgent] 🗑️ _delete_from_db 已删除 {img_count} 张图片 | "
+                f"sdk_sid={sdk_sid}"
+            )
             
             # 验证删除结果
             msg_count_after = store.get_message_count(sdk_sid)
