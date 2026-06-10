@@ -1151,7 +1151,17 @@ function renderHistoryMessages(msgs: Array<Record<string, unknown>>): void {
       `;
       messagesContainer.appendChild(div);
     } else {
-      addAssistantBubble(content);
+      // 解析 raw_message 中的 panel_html
+      let panelHtml: Record<string, unknown> | undefined;
+      if (rawMessage) {
+        try {
+          const parsed = JSON.parse(rawMessage);
+          if (parsed.panel_html) {
+            panelHtml = parsed.panel_html as Record<string, unknown>;
+          }
+        } catch { /* ignore parse errors */ }
+      }
+      addAssistantBubble(content, panelHtml);
     }
   });
 

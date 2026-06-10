@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Tray, Menu, globalShortcut, nativeImage, ipcMain, screen, desktopCapturer } from 'electron';
+import { app, BrowserWindow, Tray, Menu, globalShortcut, nativeImage, ipcMain, screen, desktopCapturer, shell } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
 import { spawn, ChildProcess } from 'child_process';
@@ -353,6 +353,23 @@ function openHtmlPopup(html: string): void {
   htmlPopupWindow.loadURL(
     'data:text/html;charset=utf-8,' + encodeURIComponent(wrappedHtml)
   );
+
+  // 拦截窗口内导航：外部链接用系统浏览器打开
+  htmlPopupWindow.webContents.on('will-navigate', (event, url) => {
+    event.preventDefault();
+    if (url.startsWith('data:')) return; // 初始加载
+    shell.openExternal(url).catch((err) =>
+      console.error('[Main] 打开外部链接失败:', err)
+    );
+  });
+
+  // 处理 target="_blank" 链接：打开系统浏览器
+  htmlPopupWindow.webContents.setWindowOpenHandler(({ url }) => {
+    shell.openExternal(url).catch((err) =>
+      console.error('[Main] 打开外部链接失败:', err)
+    );
+    return { action: 'deny' };
+  });
 
   htmlPopupWindow.on('closed', () => {
     htmlPopupWindow = null;

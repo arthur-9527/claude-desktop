@@ -974,13 +974,20 @@ class TaskAgent:
                         turn_index=assistant_turn_index,
                     )
 
-                # 最终回复
-                if result.content:
+                # 最终回复（含 panel_html）
+                if result.content or result.panel_html:
+                    raw_assistant = None
+                    if result.panel_html:
+                        raw_assistant = json.dumps({
+                            "content": result.content,
+                            "panel_html": result.panel_html,
+                        }, ensure_ascii=False)
                     store.save_message(
                         session_id=sdk_sid,
                         msg_type="assistant",
                         role="assistant",
-                        content=result.content,
+                        content=result.content or "",
+                        raw_message=raw_assistant,
                         turn_index=assistant_turn_index,
                     )
             else:
