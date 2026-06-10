@@ -50,6 +50,7 @@
     "vite": "^5.0.0"
   },
   "dependencies": {
-    "@nut-tree-fork/nut-js": "^4.2.6"
+    "@nut-tree-fork/nut-js": "^4.2.6",
+    "marked": "^18.0.5"
   }
 }

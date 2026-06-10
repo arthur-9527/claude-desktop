@@ -10,6 +10,13 @@
  */
 
 import { wsClient } from './ws-client.js';
+import { marked } from 'marked';
+
+// 配置 marked：安全渲染
+marked.setOptions({
+  breaks: true,       // 单换行转 <br>
+  gfm: true,          // GitHub Flavored Markdown
+});
 
 // ===== DOM 元素 =====
 const messagesContainer = document.getElementById('messages')!;
@@ -385,7 +392,8 @@ function addUserBubble(
 
   if (text) {
     const p = document.createElement('div');
-    p.textContent = text;
+    p.className = 'md-content';
+    p.innerHTML = marked.parse(text) as string;
     contentDiv.appendChild(p);
   }
 
@@ -438,7 +446,8 @@ function addAssistantBubble(text: string, panelHtml?: Record<string, unknown>, i
 
   if (text) {
     const p = document.createElement('div');
-    p.textContent = text;
+    p.className = 'md-content';
+    p.innerHTML = marked.parse(text) as string;
     contentDiv.appendChild(p);
   }
 
