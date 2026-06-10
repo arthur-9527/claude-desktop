@@ -219,6 +219,22 @@ function setupEventListeners(): void {
     handleFileDrop(e);
   });
 
+  // 剪贴板粘贴图片 (Ctrl+V)
+  document.addEventListener('paste', async (e) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const imageFiles: File[] = [];
+    for (const item of items) {
+      if (item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) imageFiles.push(file);
+      }
+    }
+    if (imageFiles.length > 0) {
+      await processUploadedFiles(imageFiles);
+    }
+  });
+
   // 设置面板
   settingsBtn.addEventListener('click', () => settingsPanel.classList.add('open'));
   closeSettingsBtn.addEventListener('click', () => settingsPanel.classList.remove('open'));
