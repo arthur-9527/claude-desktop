@@ -263,6 +263,8 @@ class TaskAgentConfig:
         self._inject_context_memory_mcp(mcp_servers, options)
         # 注入 user_prefs MCP 服务器（用户偏好记录）
         self._inject_user_prefs_mcp(mcp_servers, options)
+        # 注入 desktop MCP 服务器（桌面控制）
+        self._inject_desktop_mcp(mcp_servers, options)
         
         if mcp_servers:
             options["mcp_servers"] = mcp_servers
@@ -300,16 +302,12 @@ class TaskAgentConfig:
         return options
     
     def _inject_skills_mcp(self, mcp_servers: Dict[str, Any], options: Dict[str, Any]) -> None:
-        """注入 skills MCP 工具
-        
-        如果 skills 目录存在且 SDK 可用，创建 MCP server 并注册工具。
-        """
+        """注入 skills MCP 工具"""
         try:
             from .skill_tools import create_skills_mcp_server
             skill_server = create_skills_mcp_server()
             if skill_server:
                 mcp_servers["skills"] = skill_server
-                # 自动批准 skills 工具
                 skill_tool_names = [
                     "mcp__skills__skills_list",
                     "mcp__skills__skill_view",
@@ -322,17 +320,12 @@ class TaskAgentConfig:
             logger.warning(f"[Config] Skills MCP 注入失败: {e}")
     
     def _inject_context_memory_mcp(self, mcp_servers: Dict[str, Any], options: Dict[str, Any]) -> None:
-        """注入 context_memory MCP 工具
-        
-        暴露 memory_search 和 memory_compact 工具，让 AI 自行决定
-        何时检索和整合跨 session 的历史记忆。
-        """
+        """注入 context_memory MCP 工具"""
         try:
             from .context_memory import create_context_memory_server
             memory_server = create_context_memory_server()
             if memory_server:
                 mcp_servers["context_memory"] = memory_server
-                # 自动批准 memory 工具（纯检索操作，无副作用）
                 memory_tool_names = [
                     "mcp__context_memory__memory_search",
                     "mcp__context_memory__memory_compact",
@@ -345,16 +338,12 @@ class TaskAgentConfig:
             logger.warning(f"[Config] ContextMemory MCP 注入失败: {e}")
     
     def _inject_user_prefs_mcp(self, mcp_servers: Dict[str, Any], options: Dict[str, Any]) -> None:
-        """注入 user_prefs MCP 工具
-        
-        暴露 prefs_set / prefs_get / prefs_list 工具，让 AI 自行记录和检索用户偏好。
-        """
+        """注入 user_prefs MCP 工具"""
         try:
             from .user_prefs import create_user_prefs_server
             prefs_server = create_user_prefs_server()
             if prefs_server:
                 mcp_servers["user_prefs"] = prefs_server
-                # 自动批准 prefs 工具（纯记录操作，无副作用）
                 prefs_tool_names = [
                     "mcp__user_prefs__prefs_set",
                     "mcp__user_prefs__prefs_get",
@@ -367,6 +356,44 @@ class TaskAgentConfig:
         except Exception as e:
             logger.warning(f"[Config] UserPrefs MCP 注入失败: {e}")
     
+    def _inject_desktop_mcp(self, mcp_servers: Dict[str, Any], options: Dict[str, Any]) -> None:
+        """注入 desktop MCP 工具（桌面控制）
+        
+        暴露桌面控制工具（截图、鼠标、键盘操作），让 AI 可以操控本机桌面。
+        注意：桌面控制工具涉及系统级操作，需要用户手动批准。
+        """
+        try:
+            from .desktop_tools import create_desktop_mcp_server
+            desktop_server = create_desktop_mcp_server()
+            if desktop_server:
+                mcp_servers["desktop"] = desktop_server
+                # 🔧 关键：将桌面工具加入 allowed_tools 白名单（否则 Claude 看不到这些工具）
+                desktop_tool_names = [
+                    "mcp__desktop__desktop_screenshot",
+                    "mcp__desktop__desktop_screen_info",
+                    "mcp__desktop__desktop_mouse_move",
+                    "mcp__desktop__desktop_mouse_click",
+                    "mcp__desktop__desktop_mouse_scroll",
+                    "mcp__desktop__desktop_mouse_drag",
+                    "mcp__desktop__desktop_mouse_press",
+                    "mcp__desktop__desktop_mouse_release",
+                    "mcp__desktop__desktop_mouse_position",
+                    "mcp__desktop__desktop_keyboard_type",
+                    "mcp__desktop__desktop_keyboard_hotkey",
+                    "mcp__desktop__desktop_keyboard_press",
+                    "mcp__desktop__desktop_keyboard_release",
+                ]
+                for name in desktop_tool_names:
+                    if name not in options["allowed_tools"]:
+                        options["allowed_tools"].append(name)
+                logger.info(
+                    f"[Config] 🖥️ Desktop MCP 已注册 {len(desktop_tool_names)} 个工具, "
+                    f"allowed_tools 总数: {len(options['allowed_tools'])}, "
+                    f"列表: {options['allowed_tools']}"
+                )
+        except Exception as e:
+            logger.warning(f"[Config] Desktop MCP 注入失败: {e}")
+    
     def _build_skills_prompt(self) -> str:
         """构建 skills 系统提示"""
         try:
@@ -376,15 +403,9 @@ class TaskAgentConfig:
             return ""
     
     def setup_env(self) -> None:
-        """设置环境变量（供 SDK 读取）
-        
-        重要：设置 CLAUDE_CONFIG_DIR 强制 SDK 使用 backend/.claude 存储 sessions，
-        避免在项目根目录下创建 .claude 目录。
-        """
-        # 强制 SDK 使用 backend/.claude 作为配置根目录
+        """设置环境变量（供 SDK 读取）"""
         os.environ["CLAUDE_CONFIG_DIR"] = str(self.claude_dir_path.absolute())
         
-        # 初始化用户偏好缓存（从 preferences.md 加载到内存）
         try:
             from .user_prefs import init_prefs
             init_prefs()

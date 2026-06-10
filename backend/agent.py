@@ -209,6 +209,12 @@ class SessionClient:
                                 await self._hooks.on_thinking(block.thinking)
                             
                             elif isinstance(block, ToolUseBlock):
+                                tool_input_summary = json.dumps(block.input, ensure_ascii=False)[:300]
+                                logger.info(
+                                    f"[🔧 SessionClient] ToolUseBlock 收到: "
+                                    f"name={block.name}, id={block.id[:20]}..., "
+                                    f"input={tool_input_summary}"
+                                )
                                 approved = await self._hooks.on_tool_use(
                                     tool_name=block.name,
                                     tool_input=block.input,
@@ -221,9 +227,9 @@ class SessionClient:
                                         "input": block.input,
                                         "id": block.id,
                                     })
-                                    logger.info(f"[SessionClient] 工具批准: {block.name}")
+                                    logger.info(f"[🔧 SessionClient] ✅ 工具已批准，等待执行: {block.name}")
                                 else:
-                                    logger.warning(f"[SessionClient] 工具拒绝: {block.name}")
+                                    logger.warning(f"[🔧 SessionClient] ❌ 工具被拒绝: {block.name}")
                                     aborted = True
                                     # 发送中断信号
                                     try:
@@ -233,8 +239,22 @@ class SessionClient:
                                     break
                             
                             elif isinstance(block, ToolResultBlock):
+                                # 🔧 修复：从 tool_calls 中查找匹配的 tool_name（SDK 的 ToolResultBlock 不直接带 tool_name）
+                                matched_tool_name = ""
+                                if block.tool_use_id:
+                                    for tc in tool_calls:
+                                        if tc.get("id") == block.tool_use_id:
+                                            matched_tool_name = tc.get("tool", "")
+                                            break
+                                result_summary = str(block.content)[:200] if block.content else "(empty)"
+                                logger.info(
+                                    f"[🔧 SessionClient] ToolResultBlock 收到: "
+                                    f"tool={matched_tool_name or 'unknown'}, "
+                                    f"tool_use_id={block.tool_use_id[:20] if block.tool_use_id else 'N/A'}..., "
+                                    f"content={result_summary}"
+                                )
                                 await self._hooks.on_tool_result(
-                                    tool_name="",
+                                    tool_name=matched_tool_name,
                                     tool_result=block.content,
                                     tool_id=block.tool_use_id,
                                 )

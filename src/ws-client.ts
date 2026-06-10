@@ -67,13 +67,22 @@ class WSClient {
         const type = msg.type as string;
         const data = msg.data as Record<string, unknown>;
 
-        console.log(`[WS] 📩 收到: type=${type}`, data);
+        // ⭐ 把 requestId 注入 data，让 handler 可以回复
+        const handlerData: Record<string, unknown> = { ...data };
+        if (msg.requestId) {
+          handlerData._requestId = msg.requestId;
+        }
+        if (msg.timestamp) {
+          handlerData._timestamp = msg.timestamp;
+        }
+
+        console.log(`[WS] 📩 收到: type=${type}`, handlerData);
 
         const handlers = this._handlers.get(type);
         if (handlers) {
           handlers.forEach((fn) => {
             try {
-              fn(data);
+              fn(handlerData);
             } catch (e) {
               console.error('[WS] 消息处理异常:', type, e);
             }

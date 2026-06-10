@@ -834,6 +834,146 @@ function registerMessageHandlers(): void {
     addAssistantBubble(`系统错误: ${error}`);
   });
 
+  // ===== 桌面控制 → 调用 Electron main 进程的 IPC handlers =====
+
+  /** 通用桌面控制响应：调用 IPC → 回复后端 */
+  async function handleDesktopRequest(data: Record<string, unknown>, action: string, fn: () => Promise<any>): Promise<void> {
+    const requestId = data._requestId as string;
+    console.log(`[App] 🖥️ 收到桌面控制请求: ${action}, requestId=${requestId}`, data);
+    try {
+      const result = await fn();
+      console.log(`[App] 🖥️ ${action} 执行结果:`, result);
+      wsClient.send('desktop:response', { requestId, ...result });
+    } catch (e: any) {
+      console.error(`[App] 🖥️ ${action} 执行异常:`, e);
+      wsClient.send('desktop:response', { requestId, success: false, error: e.message || String(e) });
+    }
+  }
+
+  wsClient.on('desktop:screenshot', (data) => {
+    const quality = (data.quality as number) ?? 60;
+    const maxWidth = (data.maxWidth as number) ?? 1366;
+    const maxHeight = (data.maxHeight as number) ?? 768;
+    handleDesktopRequest(data, 'screenshot', () =>
+      window.electronAPI?.desktopScreenshot({ quality, maxWidth, maxHeight }) ??
+      Promise.resolve({ success: false, error: 'electronAPI 不可用' })
+    );
+  });
+
+  wsClient.on('desktop:screen:info', (data) => {
+    handleDesktopRequest(data, 'screen:info', () =>
+      window.electronAPI?.desktopScreenInfo?.() ??
+      Promise.resolve({ success: false, error: 'electronAPI 不可用' })
+    );
+  });
+
+  wsClient.on('desktop:mouse:move', (data) => {
+    const x = (data.x as number) ?? 500;
+    const y = (data.y as number) ?? 500;
+    handleDesktopRequest(data, 'mouse:move', () =>
+      window.electronAPI?.desktopMouseMove?.({ x, y }) ??
+      Promise.resolve({ success: false, error: 'electronAPI 不可用' })
+    );
+  });
+
+  wsClient.on('desktop:mouse:drag', (data) => {
+    const x = (data.x as number) ?? 500;
+    const y = (data.y as number) ?? 500;
+    handleDesktopRequest(data, 'mouse:drag', () =>
+      window.electronAPI?.desktopMouseDrag?.({ x, y }) ??
+      Promise.resolve({ success: false, error: 'electronAPI 不可用' })
+    );
+  });
+
+  wsClient.on('desktop:mouse:scroll', (data) => {
+    const direction = (data.direction as string) ?? 'down';
+    const amount = (data.amount as number) ?? 1;
+    handleDesktopRequest(data, 'mouse:scroll', () =>
+      window.electronAPI?.desktopMouseScroll?.({ direction, amount }) ??
+      Promise.resolve({ success: false, error: 'electronAPI 不可用' })
+    );
+  });
+
+  wsClient.on('desktop:mouse:leftClick', (data) => {
+    const x = data.x as number | undefined;
+    const y = data.y as number | undefined;
+    handleDesktopRequest(data, 'mouse:leftClick', () =>
+      window.electronAPI?.desktopMouseLeftClick?.(x !== undefined && y !== undefined ? { x, y } : undefined) ??
+      Promise.resolve({ success: false, error: 'electronAPI 不可用' })
+    );
+  });
+
+  wsClient.on('desktop:mouse:rightClick', (data) => {
+    const x = data.x as number | undefined;
+    const y = data.y as number | undefined;
+    handleDesktopRequest(data, 'mouse:rightClick', () =>
+      window.electronAPI?.desktopMouseRightClick?.(x !== undefined && y !== undefined ? { x, y } : undefined) ??
+      Promise.resolve({ success: false, error: 'electronAPI 不可用' })
+    );
+  });
+
+  wsClient.on('desktop:mouse:doubleClick', (data) => {
+    const x = data.x as number | undefined;
+    const y = data.y as number | undefined;
+    handleDesktopRequest(data, 'mouse:doubleClick', () =>
+      window.electronAPI?.desktopMouseDoubleClick?.(x !== undefined && y !== undefined ? { x, y } : undefined) ??
+      Promise.resolve({ success: false, error: 'electronAPI 不可用' })
+    );
+  });
+
+  wsClient.on('desktop:mouse:pressLeft', (data) => {
+    handleDesktopRequest(data, 'mouse:pressLeft', () =>
+      window.electronAPI?.desktopMousePressLeft?.() ??
+      Promise.resolve({ success: false, error: 'electronAPI 不可用' })
+    );
+  });
+
+  wsClient.on('desktop:mouse:releaseLeft', (data) => {
+    handleDesktopRequest(data, 'mouse:releaseLeft', () =>
+      window.electronAPI?.desktopMouseReleaseLeft?.() ??
+      Promise.resolve({ success: false, error: 'electronAPI 不可用' })
+    );
+  });
+
+  wsClient.on('desktop:mouse:position', (data) => {
+    handleDesktopRequest(data, 'mouse:position', () =>
+      window.electronAPI?.desktopMousePosition?.() ??
+      Promise.resolve({ success: false, error: 'electronAPI 不可用' })
+    );
+  });
+
+  wsClient.on('desktop:keyboard:type', (data) => {
+    const text = (data.text as string) ?? '';
+    handleDesktopRequest(data, 'keyboard:type', () =>
+      window.electronAPI?.desktopKeyboardType?.({ text }) ??
+      Promise.resolve({ success: false, error: 'electronAPI 不可用' })
+    );
+  });
+
+  wsClient.on('desktop:keyboard:hotkey', (data) => {
+    const keys = (data.keys as string[]) ?? [];
+    handleDesktopRequest(data, 'keyboard:hotkey', () =>
+      window.electronAPI?.desktopKeyboardHotkey?.({ keys }) ??
+      Promise.resolve({ success: false, error: 'electronAPI 不可用' })
+    );
+  });
+
+  wsClient.on('desktop:keyboard:press', (data) => {
+    const key = (data.key as string) ?? '';
+    handleDesktopRequest(data, 'keyboard:press', () =>
+      window.electronAPI?.desktopKeyboardPress?.({ key }) ??
+      Promise.resolve({ success: false, error: 'electronAPI 不可用' })
+    );
+  });
+
+  wsClient.on('desktop:keyboard:release', (data) => {
+    const key = (data.key as string) ?? '';
+    handleDesktopRequest(data, 'keyboard:release', () =>
+      window.electronAPI?.desktopKeyboardRelease?.({ key }) ??
+      Promise.resolve({ success: false, error: 'electronAPI 不可用' })
+    );
+  });
+
   // 模型列表 → 填充自定义下拉菜单
   wsClient.on('model:list', (data) => {
     const models = (data.models as string[]) || [];

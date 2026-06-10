@@ -57,6 +57,24 @@ class MessageType:
     SESSION_RENAME = "session:rename"      # 重命名会话
     SESSION_TAG = "session:tag"            # 标记会话
 
+    # 桌面控制
+    DESKTOP_SCREENSHOT = "desktop:screenshot"       # 截图
+    DESKTOP_SCREEN_INFO = "desktop:screen:info"     # 屏幕信息
+    DESKTOP_MOUSE_MOVE = "desktop:mouse:move"       # 鼠标移动
+    DESKTOP_MOUSE_DRAG = "desktop:mouse:drag"       # 鼠标拖拽
+    DESKTOP_MOUSE_SCROLL = "desktop:mouse:scroll"   # 鼠标滚轮
+    DESKTOP_MOUSE_LEFT_CLICK = "desktop:mouse:leftClick"     # 鼠标左键
+    DESKTOP_MOUSE_RIGHT_CLICK = "desktop:mouse:rightClick"   # 鼠标右键
+    DESKTOP_MOUSE_DOUBLE_CLICK = "desktop:mouse:doubleClick" # 鼠标双击
+    DESKTOP_MOUSE_PRESS_LEFT = "desktop:mouse:pressLeft"     # 鼠标按下
+    DESKTOP_MOUSE_RELEASE_LEFT = "desktop:mouse:releaseLeft" # 鼠标释放
+    DESKTOP_MOUSE_POSITION = "desktop:mouse:position"        # 鼠标位置
+    DESKTOP_KEYBOARD_TYPE = "desktop:keyboard:type"          # 键盘输入
+    DESKTOP_KEYBOARD_HOTKEY = "desktop:keyboard:hotkey"      # 键盘快捷键
+    DESKTOP_KEYBOARD_PRESS = "desktop:keyboard:press"        # 键盘按下
+    DESKTOP_KEYBOARD_RELEASE = "desktop:keyboard:release"    # 键盘释放
+    DESKTOP_RESPONSE = "desktop:response"                     # 桌面控制响应（前端→后端）
+
 
 class LogLevel(str, Enum):
     """日志级别"""

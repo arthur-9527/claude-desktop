@@ -130,6 +130,12 @@ class BackendApp:
                 self._handle_model_list,
             )
 
+            # 注册桌面控制响应处理器
+            ws_manager.register_message_handler(
+                MessageType.DESKTOP_RESPONSE,
+                self._handle_desktop_response,
+            )
+
             logger.info("[BackendApp] TaskAgent 已启动")
         except ImportError as e:
             logger.warning(f"[BackendApp] TaskAgent 未启动（SDK 不可用）: {e}")
@@ -465,6 +471,33 @@ class BackendApp:
         except Exception as e:
             logger.exception(f"[BackendApp] session:tag 失败: {e}")
             await ws_manager.broadcast_system_error(error=f"标记会话失败: {e}")
+
+    # ===== 桌面控制响应处理器 =====
+
+    async def _handle_desktop_response(self, data: dict) -> None:
+        """处理前端返回的桌面控制响应
+        
+        前端通过 WS 发回 desktop:response，包含 requestId 和结果。
+        需要路由给 DesktopClient.handle_response() 来解锁等待的 Future。
+        """
+        request_id = data.get("requestId", "")
+        if not request_id:
+            logger.warning("[BackendApp] desktop:response 缺少 requestId")
+            return
+
+        success = data.get("success", False)
+        logger.info(
+            f"[BackendApp] 🖥️ 收到桌面控制响应: requestId={request_id}, "
+            f"success={success}, data_keys={list(data.keys())}"
+        )
+
+        try:
+            from .desktop_client import get_desktop_client
+            client = get_desktop_client()
+            client.handle_response(request_id, data)
+            logger.info(f"[BackendApp] 🖥️ desktop:response 已路由到 DesktopClient: requestId={request_id}")
+        except Exception as e:
+            logger.exception(f"[BackendApp] 🖥️ desktop:response 路由失败: {e}")
 
     # ===== 模型列表处理器 =====
 
