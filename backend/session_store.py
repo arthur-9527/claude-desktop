@@ -51,19 +51,43 @@ class SessionStore:
         """
         session_id = session_info.get("session_id")
         if not session_id:
-            logger.warning("[SessionStore] upsert_session 缺少 session_id")
+            logger.warning("[SessionStore] ⚠️ upsert_session 缺少 session_id")
             return False
 
         try:
+            logger.info(
+                f"[SessionStore] 📝 upsert_session | "
+                f"session_id={session_id} | "
+                f"summary={session_info.get('summary', '')[:80]} | "
+                f"first_prompt={str(session_info.get('first_prompt', ''))[:80]} | "
+                f"total_turns={session_info.get('total_turns', 0)} | "
+                f"message_count={session_info.get('message_count', 0)} | "
+                f"total_cost_usd={session_info.get('total_cost_usd', 0.0)}"
+            )
+            # 🔧 使用 INSERT ... ON CONFLICT DO UPDATE 代替 INSERT OR REPLACE
+            # INSERT OR REPLACE 会先 DELETE 旧行，触发 ON DELETE CASCADE 导致所有消息被删除！
             self._db.conn.execute(
                 """
-                INSERT OR REPLACE INTO sessions (
+                INSERT INTO sessions (
                     session_id, custom_title, summary, first_prompt,
                     git_branch, cwd, tag,
                     created_at, last_modified,
                     message_count, total_turns, total_cost_usd,
                     metadata, is_active
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                ON CONFLICT(session_id) DO UPDATE SET
+                    custom_title = COALESCE(excluded.custom_title, sessions.custom_title),
+                    summary = excluded.summary,
+                    first_prompt = COALESCE(excluded.first_prompt, sessions.first_prompt),
+                    git_branch = COALESCE(excluded.git_branch, sessions.git_branch),
+                    cwd = COALESCE(excluded.cwd, sessions.cwd),
+                    tag = COALESCE(excluded.tag, sessions.tag),
+                    last_modified = excluded.last_modified,
+                    message_count = excluded.message_count,
+                    total_turns = excluded.total_turns,
+                    total_cost_usd = excluded.total_cost_usd,
+                    metadata = excluded.metadata,
+                    is_active = 1
                 """,
                 (
                     session_id,
@@ -82,10 +106,10 @@ class SessionStore:
                 ),
             )
             self._db.conn.commit()
-            logger.debug(f"[SessionStore] 保存 session: {session_id}")
+            logger.info(f"[SessionStore] ✅ upsert_session 成功 | session_id={session_id}")
             return True
         except Exception as e:
-            logger.error(f"[SessionStore] upsert_session 失败: {e}")
+            logger.error(f"[SessionStore] ❌ upsert_session 失败 | session_id={session_id} | error={e}")
             return False
 
     def get_session(self, session_id: str) -> Optional[Dict[str, Any]]:
@@ -151,16 +175,32 @@ class SessionStore:
         Returns:
             是否成功
         """
+        logger.info(
+            f"[SessionStore] 🗑️ delete_session | "
+            f"session_id={session_id} | 操作=软删除(is_active=0)"
+        )
         try:
+            # 删除前查询消息数量
+            msg_count_before = self.get_message_count(session_id)
+            logger.info(
+                f"[SessionStore] 🗑️ delete_session | "
+                f"session_id={session_id} | 删除前消息数={msg_count_before}"
+            )
             self._db.conn.execute(
                 "UPDATE sessions SET is_active = 0 WHERE session_id = ?",
                 (session_id,),
             )
             self._db.conn.commit()
-            logger.debug(f"[SessionStore] 删除 session: {session_id}")
+            logger.info(
+                f"[SessionStore] ✅ delete_session 成功 | "
+                f"session_id={session_id} | 已标记is_active=0"
+            )
             return True
         except Exception as e:
-            logger.error(f"[SessionStore] delete_session 失败: {e}")
+            logger.error(
+                f"[SessionStore] ❌ delete_session 失败 | "
+                f"session_id={session_id} | error={e}"
+            )
             return False
 
     def rename_session(self, session_id: str, name: str) -> bool:
@@ -233,6 +273,18 @@ class SessionStore:
         Returns:
             是否成功
         """
+        content_preview = (content[:100] + "...") if len(content) > 100 else content
+        logger.info(
+            f"[SessionStore] 💾 save_message | "
+            f"session_id={session_id} | "
+            f"type={msg_type} | "
+            f"role={role} | "
+            f"content_len={len(content)} | "
+            f"content_preview={content_preview} | "
+            f"uuid={uuid[:16] if uuid else 'N/A'}... | "
+            f"turn_index={turn_index} | "
+            f"has_raw_message={raw_message is not None}"
+        )
         try:
             self._db.conn.execute(
                 """
@@ -247,9 +299,16 @@ class SessionStore:
                 ),
             )
             self._db.conn.commit()
+            logger.info(
+                f"[SessionStore] ✅ save_message 成功 | "
+                f"session_id={session_id} | type={msg_type} | turn_index={turn_index}"
+            )
             return True
         except Exception as e:
-            logger.error(f"[SessionStore] save_message 失败: {e}")
+            logger.error(
+                f"[SessionStore] ❌ save_message 失败 | "
+                f"session_id={session_id} | type={msg_type} | turn_index={turn_index} | error={e}"
+            )
             return False
 
     def save_messages_batch(
@@ -269,8 +328,16 @@ class SessionStore:
             成功保存的消息数
         """
         if not messages:
+            logger.info(
+                f"[SessionStore] 💾 save_messages_batch | "
+                f"session_id={session_id} | ⚠️ 消息列表为空，跳过"
+            )
             return 0
 
+        logger.info(
+            f"[SessionStore] 💾 save_messages_batch | "
+            f"session_id={session_id} | total_msgs={len(messages)}"
+        )
         count = 0
         try:
             for msg in messages:
@@ -288,21 +355,26 @@ class SessionStore:
 
             # 更新 message_count
             if count > 0:
+                total_count = self.get_message_count(session_id)
                 self._db.conn.execute(
                     """
                     UPDATE sessions
-                    SET message_count = (SELECT COUNT(*) FROM messages WHERE session_id = ?),
+                    SET message_count = ?,
                         last_modified = ?
                     WHERE session_id = ?
                     """,
-                    (session_id, time.time(), session_id),
+                    (total_count, time.time(), session_id),
                 )
                 self._db.conn.commit()
 
-            logger.debug(f"[SessionStore] 批量保存消息: session={session_id}, count={count}")
+            logger.info(
+                f"[SessionStore] ✅ save_messages_batch 完成 | "
+                f"session_id={session_id} | saved={count}/{len(messages)} | "
+                f"DB中总消息数={self.get_message_count(session_id)}"
+            )
             return count
         except Exception as e:
-            logger.error(f"[SessionStore] save_messages_batch 失败: {e}")
+            logger.error(f"[SessionStore] ❌ save_messages_batch 失败 | session_id={session_id} | error={e}")
             return count
 
     def get_messages(
@@ -348,9 +420,20 @@ class SessionStore:
                     """,
                     (session_id, limit, offset),
                 ).fetchall()
-            return [dict(row) for row in rows]
+            result = [dict(row) for row in rows]
+            logger.info(
+                f"[SessionStore] 🔍 get_messages | "
+                f"session_id={session_id} | "
+                f"查询到={len(result)}条 | "
+                f"limit={limit} | offset={offset} | "
+                f"filter_type={msg_type or 'all'}"
+            )
+            return result
         except Exception as e:
-            logger.error(f"[SessionStore] get_messages 失败: {e}")
+            logger.error(
+                f"[SessionStore] ❌ get_messages 失败 | "
+                f"session_id={session_id} | error={e}"
+            )
             return []
 
     def get_message_count(self, session_id: str) -> int:
@@ -367,9 +450,14 @@ class SessionStore:
                 "SELECT COUNT(*) as cnt FROM messages WHERE session_id = ?",
                 (session_id,),
             ).fetchone()
-            return row["cnt"] if row else 0
+            count = row["cnt"] if row else 0
+            logger.debug(
+                f"[SessionStore] 📊 get_message_count | "
+                f"session_id={session_id} | count={count}"
+            )
+            return count
         except Exception as e:
-            logger.error(f"[SessionStore] get_message_count 失败: {e}")
+            logger.error(f"[SessionStore] ❌ get_message_count 失败 | session_id={session_id} | error={e}")
             return 0
 
     def delete_context_memory(self, session_id: str) -> bool:
@@ -381,16 +469,26 @@ class SessionStore:
         Returns:
             是否成功
         """
+        logger.info(
+            f"[SessionStore] 🗑️ delete_context_memory | "
+            f"session_id={session_id} | 操作=硬删除"
+        )
         try:
             self._db.conn.execute(
                 "DELETE FROM context_memory WHERE session_id = ?",
                 (session_id,),
             )
             self._db.conn.commit()
-            logger.debug(f"[SessionStore] 删除 context_memory: {session_id}")
+            logger.info(
+                f"[SessionStore] ✅ delete_context_memory 成功 | "
+                f"session_id={session_id}"
+            )
             return True
         except Exception as e:
-            logger.error(f"[SessionStore] delete_context_memory 失败: {e}")
+            logger.error(
+                f"[SessionStore] ❌ delete_context_memory 失败 | "
+                f"session_id={session_id} | error={e}"
+            )
             return False
 
     def delete_messages(self, session_id: str) -> bool:
@@ -402,15 +500,32 @@ class SessionStore:
         Returns:
             是否成功
         """
+        msg_count_before = self.get_message_count(session_id)
+        logger.info(
+            f"[SessionStore] 🗑️ delete_messages | "
+            f"session_id={session_id} | 操作=硬删除 | "
+            f"删除前消息数={msg_count_before}"
+        )
         try:
             self._db.conn.execute(
                 "DELETE FROM messages WHERE session_id = ?",
                 (session_id,),
             )
             self._db.conn.commit()
+            msg_count_after = self.get_message_count(session_id)
+            logger.info(
+                f"[SessionStore] ✅ delete_messages 成功 | "
+                f"session_id={session_id} | "
+                f"已删除={msg_count_before}条 | "
+                f"删除后消息数={msg_count_after} | "
+                f"验证={'通过' if msg_count_after == 0 else '⚠️ 仍有残留'}"
+            )
             return True
         except Exception as e:
-            logger.error(f"[SessionStore] delete_messages 失败: {e}")
+            logger.error(
+                f"[SessionStore] ❌ delete_messages 失败 | "
+                f"session_id={session_id} | error={e}"
+            )
             return False
 
     # ===== 同步 =====

@@ -161,10 +161,28 @@ class SessionManager:
         """
         async with self._lock:
             if session_id in self._sessions:
+                session = self._sessions[session_id]
+                history_count = len(session.message_history)
+                logger.info(
+                    f"[SessionManager] 🗑️ delete | "
+                    f"session_id={session_id} | "
+                    f"status={session.status.value} | "
+                    f"历史消息数={history_count} | "
+                    f"last_active={session.last_active}"
+                )
                 del self._sessions[session_id]
                 self._status_events.pop(session_id, None)
-                logger.debug(f"[SessionManager] 删除会话: {session_id}")
+                logger.info(
+                    f"[SessionManager] ✅ delete 成功 | "
+                    f"session_id={session_id} | "
+                    f"当前内存会话总数={len(self._sessions)}"
+                )
                 return True
+            logger.info(
+                f"[SessionManager] 🗑️ delete | "
+                f"session_id={session_id} | "
+                f"会话不存在于内存中"
+            )
             return False
     
     # ===== 状态查询 =====
@@ -361,9 +379,28 @@ class SessionManager:
         async with self._lock:
             session = self._sessions.get(session_id)
             if not session:
+                logger.warning(
+                    f"[SessionManager] ⚠️ add_message 失败 | "
+                    f"session_id={session_id} | role={role} | "
+                    f"会话不存在于内存中"
+                )
                 return False
             
+            content_preview = (content[:80] + "...") if len(content) > 80 else content
+            logger.info(
+                f"[SessionManager] 💬 add_message | "
+                f"session_id={session_id} | "
+                f"role={role} | "
+                f"content_len={len(content)} | "
+                f"content={content_preview} | "
+                f"当前历史消息数={len(session.message_history)}"
+            )
             session.add_message(role, content)
+            logger.info(
+                f"[SessionManager] ✅ add_message 成功 | "
+                f"session_id={session_id} | "
+                f"添加后历史消息数={len(session.message_history)}"
+            )
             return True
     
     async def get_history(

@@ -307,7 +307,13 @@ class BackendApp:
 
         try:
             session_id = data.get("session_id", "")
+            logger.info(
+                f"[BackendApp] 📬 收到消息查询请求 | "
+                f"session_id={session_id} | "
+                f"directory={data.get('directory', 'N/A')}"
+            )
             if not session_id:
+                logger.warning("[BackendApp] ⚠️ session:messages 缺少 session_id")
                 await ws_manager.broadcast_system_error(error="缺少 session_id")
                 return
 
@@ -318,8 +324,8 @@ class BackendApp:
             # 如果数据库中有数据，直接返回
             if msgs:
                 logger.info(
-                    f"[BackendApp] session:messages 从DB读取: "
-                    f"session={session_id}, count={len(msgs)}"
+                    f"[BackendApp] ✅ session:messages 从DB读取成功 | "
+                    f"session_id={session_id} | count={len(msgs)}"
                 )
                 from .message_types import WSMessage, MessageType
                 msg = WSMessage(
@@ -330,6 +336,10 @@ class BackendApp:
                 return
 
             # 数据库中没有，尝试从 SDK 读取并同步到 DB
+            logger.info(
+                f"[BackendApp] 🔄 session:messages DB为空，尝试SDK回退 | "
+                f"session_id={session_id}"
+            )
             if self._agent:
                 directory = data.get("directory")
                 sdk_messages = await self._agent.get_session_messages(
@@ -337,6 +347,10 @@ class BackendApp:
                     directory=directory,
                 )
                 if sdk_messages:
+                    logger.info(
+                        f"[BackendApp] 📥 session:messages SDK返回消息 | "
+                        f"session_id={session_id} | count={len(sdk_messages)}"
+                    )
                     # 转换 SDK 格式为 store 格式并同步
                     store_msgs = []
                     for m in sdk_messages:
@@ -356,7 +370,11 @@ class BackendApp:
                             "content": msg_content,
                             "raw_message": json.dumps(m.get("message"), ensure_ascii=False) if isinstance(m.get("message"), dict) else None,
                         })
-                    store.save_messages_batch(session_id, store_msgs)
+                    synced = store.save_messages_batch(session_id, store_msgs)
+                    logger.info(
+                        f"[BackendApp] 💾 session:messages SDK回退同步完成 | "
+                        f"session_id={session_id} | synced={synced}/{len(store_msgs)}"
+                    )
 
                 from .message_types import WSMessage, MessageType
                 msg = WSMessage(
@@ -364,9 +382,17 @@ class BackendApp:
                     data={"session_id": session_id, "messages": sdk_messages},
                 ).to_json()
                 await ws_manager.broadcast(msg)
+                logger.info(
+                    f"[BackendApp] ✅ session:messages SDK回退返回 | "
+                    f"session_id={session_id} | count={len(sdk_messages) if sdk_messages else 0}"
+                )
                 return
 
             # 没有任何数据
+            logger.warning(
+                f"[BackendApp] ⚠️ session:messages 无数据 | "
+                f"session_id={session_id} | DB和SDK均无消息"
+            )
             from .message_types import WSMessage, MessageType
             msg = WSMessage(
                 type=MessageType.SESSION_MESSAGES,
@@ -375,19 +401,37 @@ class BackendApp:
             await ws_manager.broadcast(msg)
 
         except Exception as e:
-            logger.exception(f"[BackendApp] session:messages 失败: {e}")
+            logger.exception(
+                f"[BackendApp] ❌ session:messages 失败 | "
+                f"session_id={data.get('session_id', 'N/A')} | error={e}"
+            )
             await ws_manager.broadcast_system_error(error=f"获取会话消息失败: {e}")
 
     async def _handle_session_delete(self, data: dict) -> None:
         """删除会话"""
         ws_manager = get_ws_manager()
         if not self._agent:
+            logger.warning("[BackendApp] ⚠️ session:delete Agent未启动")
             await ws_manager.broadcast_system_error(error="Agent 未启动")
             return
 
         try:
             session_id = data.get("session_id", "")
+            logger.info(
+                f"[BackendApp] 🗑️ 收到删除请求 | "
+                f"session_id={session_id} | "
+                f"data_keys={list(data.keys())}"
+            )
+            if not session_id:
+                logger.warning("[BackendApp] ⚠️ session:delete 缺少 session_id")
+                await ws_manager.broadcast_system_error(error="缺少 session_id")
+                return
+
             success = await self._agent.delete_session(session_id)
+            logger.info(
+                f"[BackendApp] ✅ session:delete 完成 | "
+                f"session_id={session_id} | success={success}"
+            )
 
             from .message_types import WSMessage, MessageType
             msg = WSMessage(
@@ -397,7 +441,10 @@ class BackendApp:
             await ws_manager.broadcast(msg)
 
         except Exception as e:
-            logger.exception(f"[BackendApp] session:delete 失败: {e}")
+            logger.exception(
+                f"[BackendApp] ❌ session:delete 失败 | "
+                f"session_id={data.get('session_id', 'N/A')} | error={e}"
+            )
             await ws_manager.broadcast_system_error(error=f"删除会话失败: {e}")
 
     async def _handle_session_fork(self, data: dict) -> None:

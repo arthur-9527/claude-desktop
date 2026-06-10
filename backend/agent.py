@@ -819,23 +819,64 @@ class TaskAgent:
             result: 执行结果
             images: 图片数据列表（可选），每项包含 image_id, thumbnail, width, height, format
         """
+        logger.info(
+            f"[TaskAgent] 🔄 _sync_to_db 开始 | "
+            f"client_sdk_sid={client._sdk_session_id} | "
+            f"result_session_id={result.metadata.get('session_id')} | "
+            f"prompt_len={len(prompt)} | "
+            f"result_success={result.success} | "
+            f"result_content_len={len(result.content) if result.content else 0} | "
+            f"tool_calls={len(result.metadata.get('tool_calls', []))} | "
+            f"images={len(images) if images else 0} | "
+            f"num_turns={result.metadata.get('num_turns', 1)}"
+        )
         try:
             store = get_session_store()
             sdk_sid = client._sdk_session_id or result.metadata.get("session_id")
 
             if not sdk_sid:
+                logger.warning(
+                    f"[TaskAgent] ⚠️ _sync_to_db 跳过 | "
+                    f"sdk_sid为空！client._sdk_session_id={client._sdk_session_id}, "
+                    f"result.session_id={result.metadata.get('session_id')}"
+                )
                 return
+
+            logger.info(
+                f"[TaskAgent] 🔄 _sync_to_db | "
+                f"使用 sdk_sid={sdk_sid} | "
+                f"来源={'client._sdk_session_id' if client._sdk_session_id else 'result.metadata'}"
+            )
 
             now = time.time()
 
+            # 🔧 修复：查询 DB 中当前 session 已有的消息数量，用于计算正确的 turn_index
+            # SDK 的 num_turns 是本轮对话的轮数（非累积值），不能直接用于 turn_index
+            existing_msg_count = store.get_message_count(sdk_sid)
+            logger.info(
+                f"[TaskAgent] 🔄 _sync_to_db | "
+                f"DB中已有消息数={existing_msg_count} | "
+                f"SDK_num_turns={result.metadata.get('num_turns', 1)}"
+            )
+            
+            # turn_index 从已有消息数开始递增
+            user_turn_index = existing_msg_count
+            assistant_turn_index = existing_msg_count + 1
+
             # 1. 同步 session 元数据
+            logger.info(
+                f"[TaskAgent] 📝 _sync_to_db 步骤1/4: upsert_session | "
+                f"sdk_sid={sdk_sid} | "
+                f"first_prompt={prompt[:80]} | "
+                f"accumulated_turns={existing_msg_count // 2 + 1}"
+            )
             store.upsert_session({
                 "session_id": sdk_sid,
                 "summary": prompt[:200] if prompt else "",
                 "first_prompt": prompt,
                 "last_modified": now,
                 "created_at": result.metadata.get("created_at", now),
-                "total_turns": result.metadata.get("num_turns", 1),
+                "total_turns": existing_msg_count // 2 + 1,  # 累积轮数 = 已有消息数/2 + 本轮
                 "total_cost_usd": result.metadata.get("total_cost_usd", 0.0),
                 "metadata": result.metadata,
             })
@@ -858,18 +899,31 @@ class TaskAgent:
                     ],
                 }, ensure_ascii=False)
             
+            logger.info(
+                f"[TaskAgent] 💾 _sync_to_db 步骤2/4: save_message(user) | "
+                f"sdk_sid={sdk_sid} | "
+                f"turn_index={user_turn_index} (基于已有{existing_msg_count}条消息) | "
+                f"has_images={images is not None and len(images) > 0}"
+            )
             store.save_message(
                 session_id=sdk_sid,
                 msg_type="user",
                 role="user",
                 content=prompt,
                 raw_message=raw_message,
-                turn_index=result.metadata.get("num_turns", 1) - 1,
+                turn_index=user_turn_index,
             )
 
             # 3. 保存 assistant 消息（仅工具调用和最终回复，不保存思考过程）
             if result.success:
                 tool_calls = result.metadata.get("tool_calls", [])
+
+                logger.info(
+                    f"[TaskAgent] 💾 _sync_to_db 步骤3/4: save_message(assistant) | "
+                    f"sdk_sid={sdk_sid} | "
+                    f"tool_calls_count={len(tool_calls)} | "
+                    f"has_content={result.content is not None and len(result.content) > 0}"
+                )
 
                 # 工具调用
                 for tc in tool_calls:
@@ -878,7 +932,7 @@ class TaskAgent:
                         msg_type="tool_use",
                         role="assistant",
                         content=json.dumps(tc, ensure_ascii=False),
-                        turn_index=result.metadata.get("num_turns", 1),
+                        turn_index=assistant_turn_index,
                     )
 
                 # 最终回复
@@ -888,20 +942,34 @@ class TaskAgent:
                         msg_type="assistant",
                         role="assistant",
                         content=result.content,
-                        turn_index=result.metadata.get("num_turns", 1),
+                        turn_index=assistant_turn_index,
                     )
+            else:
+                logger.warning(
+                    f"[TaskAgent] ⚠️ _sync_to_db 步骤3/4 跳过 | "
+                    f"result.success=False, 不保存assistant消息"
+                )
 
-            logger.debug(f"[TaskAgent] 已同步到 DB: session={sdk_sid}")
+            # 验证保存结果
+            total_msgs = store.get_message_count(sdk_sid)
+            expected_msgs = existing_msg_count + 2  # 期望：原消息数 + user + assistant
+            logger.info(
+                f"[TaskAgent] ✅ _sync_to_db 步骤4/4: 已完成 | "
+                f"sdk_sid={sdk_sid} | "
+                f"DB中总消息数={total_msgs} | "
+                f"期望={expected_msgs} | "
+                f"验证={'通过' if total_msgs >= expected_msgs else '⚠️ 可能丢失了' + str(expected_msgs - total_msgs) + '条'}"
+            )
             
             # 4. 保存跨 session 记忆索引（供 AI 自主检索）
             self._save_context_memory(
                 sdk_sid=sdk_sid,
                 prompt=prompt,
-                num_turns=result.metadata.get("num_turns", 1),
+                num_turns=existing_msg_count // 2 + 1,
                 tool_calls=result.metadata.get("tool_calls", []),
             )
         except Exception as e:
-            logger.warning(f"[TaskAgent] 同步 DB 失败: {e}")
+            logger.error(f"[TaskAgent] ❌ _sync_to_db 失败 | error={e}")
     
     def _save_context_memory(
         self,
@@ -1084,25 +1152,61 @@ class TaskAgent:
         Returns:
             是否删除成功
         """
+        logger.info(
+            f"[TaskAgent] 🗑️ delete_session 开始 | "
+            f"session_id={session_id}"
+        )
         try:
             from claude_agent_sdk import delete_session as sdk_delete_session
             
             # 先断开 SessionClient（同时获取 SDK UUID 用于数据库清理）
             sdk_sid = await self._disconnect_and_get_sdk_sid(session_id)
+            logger.info(
+                f"[TaskAgent] 🗑️ delete_session | "
+                f"session_id={session_id} | "
+                f"SDK_UUID={sdk_sid or 'N/A'}"
+            )
             
             # 删除 SDK 会话
+            logger.info(
+                f"[TaskAgent] 🗑️ delete_session 步骤1: SDK删除 | "
+                f"session_id={session_id}"
+            )
             await sdk_delete_session(session_id)
+            logger.info(
+                f"[TaskAgent] ✅ delete_session SDK删除成功 | "
+                f"session_id={session_id}"
+            )
             
             # 删除本地会话
+            logger.info(
+                f"[TaskAgent] 🗑️ delete_session 步骤2: 内存删除 | "
+                f"session_id={session_id}"
+            )
             await self._session_manager.delete(session_id)
+            logger.info(
+                f"[TaskAgent] ✅ delete_session 内存删除完成 | "
+                f"session_id={session_id}"
+            )
             
             # 清理数据库记录
+            logger.info(
+                f"[TaskAgent] 🗑️ delete_session 步骤3: 数据库清理 | "
+                f"清理目标={sdk_sid or session_id}"
+            )
             self._delete_from_db(sdk_sid or session_id)
             
-            logger.info(f"[TaskAgent] 删除会话: {session_id}")
+            logger.info(
+                f"[TaskAgent] ✅ delete_session 完成 | "
+                f"session_id={session_id} | "
+                f"SDK_UUID={sdk_sid or 'N/A'}"
+            )
             return True
         except Exception as e:
-            logger.warning(f"[TaskAgent] delete_session 失败: {e}")
+            logger.error(
+                f"[TaskAgent] ❌ delete_session 失败 | "
+                f"session_id={session_id} | error={e}"
+            )
             return await self._session_manager.delete(session_id)
     
     async def _disconnect_and_get_sdk_sid(self, session_id: str) -> Optional[str]:
@@ -1118,11 +1222,29 @@ class TaskAgent:
             client = self._session_clients.pop(session_id, None)
             if client:
                 sdk_sid = client._sdk_session_id
+                logger.info(
+                    f"[TaskAgent] 🔌 _disconnect_and_get_sdk_sid | "
+                    f"session_id={session_id} | "
+                    f"sdk_sid={sdk_sid or 'N/A'} | "
+                    f"is_connected={client.is_connected}"
+                )
                 try:
                     await client.disconnect()
-                except Exception:
-                    pass
+                    logger.info(
+                        f"[TaskAgent] 🔌 已断开SessionClient | "
+                        f"session_id={session_id}"
+                    )
+                except Exception as e:
+                    logger.warning(
+                        f"[TaskAgent] ⚠️ 断开SessionClient异常 | "
+                        f"session_id={session_id} | error={e}"
+                    )
                 return sdk_sid
+            logger.info(
+                f"[TaskAgent] 🔌 _disconnect_and_get_sdk_sid | "
+                f"session_id={session_id} | "
+                f"SessionClient不存在，跳过断开"
+            )
             return None
     
     def _delete_from_db(self, sdk_sid: str) -> None:
@@ -1131,14 +1253,55 @@ class TaskAgent:
         Args:
             sdk_sid: SDK 的真实 UUID
         """
+        logger.info(
+            f"[TaskAgent] 🗑️ _delete_from_db 开始 | "
+            f"sdk_sid={sdk_sid}"
+        )
         try:
             store = get_session_store()
-            store.delete_session(sdk_sid)          # 软删除 sessions 表
-            store.delete_messages(sdk_sid)          # 硬删除 messages 表
-            store.delete_context_memory(sdk_sid)   # 硬删除 context_memory 表
-            logger.info(f"[TaskAgent] 数据库记录已清理: {sdk_sid}")
+            
+            # 先查询当前消息数
+            msg_count = store.get_message_count(sdk_sid)
+            logger.info(
+                f"[TaskAgent] 🗑️ _delete_from_db | "
+                f"sdk_sid={sdk_sid} | "
+                f"当前DB中消息数={msg_count}"
+            )
+            
+            # 1. 软删除 sessions 表
+            logger.info(
+                f"[TaskAgent] 🗑️ _delete_from_db 步骤1: sessions软删除 | "
+                f"sdk_sid={sdk_sid}"
+            )
+            store.delete_session(sdk_sid)
+            
+            # 2. 硬删除 messages 表
+            logger.info(
+                f"[TaskAgent] 🗑️ _delete_from_db 步骤2: messages硬删除 | "
+                f"sdk_sid={sdk_sid}"
+            )
+            store.delete_messages(sdk_sid)
+            
+            # 3. 硬删除 context_memory 表
+            logger.info(
+                f"[TaskAgent] 🗑️ _delete_from_db 步骤3: context_memory硬删除 | "
+                f"sdk_sid={sdk_sid}"
+            )
+            store.delete_context_memory(sdk_sid)
+            
+            # 验证删除结果
+            msg_count_after = store.get_message_count(sdk_sid)
+            logger.info(
+                f"[TaskAgent] ✅ _delete_from_db 完成 | "
+                f"sdk_sid={sdk_sid} | "
+                f"删除后消息数={msg_count_after} | "
+                f"验证={'通过' if msg_count_after == 0 else '⚠️ 仍有' + str(msg_count_after) + '条残留'}"
+            )
         except Exception as e:
-            logger.warning(f"[TaskAgent] 数据库清理失败: {e}")
+            logger.error(
+                f"[TaskAgent] ❌ _delete_from_db 失败 | "
+                f"sdk_sid={sdk_sid} | error={e}"
+            )
     
     async def fork_session(
         self,
