@@ -121,6 +121,7 @@ class SessionClient:
         task_id: str,
         prompt: str,
         metadata: Optional[Dict[str, Any]] = None,
+        images: Optional[List[Dict[str, Any]]] = None,
     ) -> TaskResult:
         """执行一次对话
         
@@ -128,6 +129,7 @@ class SessionClient:
             task_id: 任务 ID
             prompt: 用户输入
             metadata: 任务元数据
+            images: 图片列表，每项包含 image_id, base64_data, thumbnail, width, height, format
         
         Returns:
             TaskResult: 执行结果
@@ -158,7 +160,38 @@ class SessionClient:
             try:
                 # 发送用户消息（首次不传 session_id 让 SDK 自动生成，后续传 SDK 的 UUID）
                 query_session_id = self._sdk_session_id if self._sdk_session_id else None
-                await self._client.query(prompt, session_id=query_session_id)
+                
+                # 如果有图片，构造异步生成器发送多模态消息
+                if images:
+                    content_blocks: list = [{"type": "text", "text": prompt}]
+                    for img in images:
+                        media_type = f"image/{img.get('format', 'webp')}"
+                        content_blocks.append({
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": media_type,
+                                "data": img.get("base64_data", ""),
+                            },
+                        })
+                    
+                    async def image_message_stream():
+                        """异步生成器：产生多模态用户消息"""
+                        msg = {
+                            "type": "user",
+                            "message": {"role": "user", "content": content_blocks},
+                            "parent_tool_use_id": None,
+                            "session_id": query_session_id or "default",
+                        }
+                        yield msg
+                    
+                    logger.info(
+                        f"[SessionClient] 发送多模态消息: "
+                        f"text={len(prompt)}chars, images={len(images)}张"
+                    )
+                    await self._client.query(image_message_stream(), session_id=query_session_id)
+                else:
+                    await self._client.query(prompt, session_id=query_session_id)
                 
                 # 接收响应
                 async for message in self._client.receive_response():
@@ -679,6 +712,9 @@ class TaskAgent:
         """
         start_time = time.time()
         
+        # 从 metadata 提取图片数据
+        images = metadata.pop("images", [])
+        
         # Step 1: 获取或创建会话
         session = await self._session_manager.get_or_create(session_id, metadata)
         
@@ -708,11 +744,12 @@ class TaskAgent:
             # Step 4: 获取或创建 SessionClient（持久连接，支持模型覆盖）
             client = await self.get_or_create_client(session_id, model_override=model_override)
             
-            # Step 5: 执行
+            # Step 5: 执行（传入图片数据给 SDK）
             result = await client.execute(
                 task_id=task_id,
                 prompt=prompt,
                 metadata=metadata,
+                images=images,
             )
             
             # 保存消息到会话历史
@@ -721,7 +758,7 @@ class TaskAgent:
                 await self._session_manager.add_message(session_id, "assistant", result.content)
             
             # 同步到数据库（持久化）
-            self._sync_to_db(client, prompt, result)
+            self._sync_to_db(client, prompt, result, images=images)
             
             # 钩子：任务完成
             await self._hooks.on_task_complete(task_id, result)
@@ -752,8 +789,16 @@ class TaskAgent:
         client: "SessionClient",
         prompt: str,
         result: "TaskResult",
+        images: Optional[List[Dict[str, Any]]] = None,
     ) -> None:
-        """将本轮对话同步到数据库（持久化）"""
+        """将本轮对话同步到数据库（持久化）
+        
+        Args:
+            client: SessionClient 实例
+            prompt: 用户输入文本
+            result: 执行结果
+            images: 图片数据列表（可选），每项包含 image_id, thumbnail, width, height, format
+        """
         try:
             store = get_session_store()
             sdk_sid = client._sdk_session_id or result.metadata.get("session_id")
@@ -775,12 +820,30 @@ class TaskAgent:
                 "metadata": result.metadata,
             })
 
-            # 2. 保存 user 消息
+            # 2. 保存 user 消息（含图片数据在 raw_message 中）
+            raw_message = None
+            if images:
+                # 将图片数据嵌入 raw_message（只保存缩略图，原图在图片预览时从 ImageCache 获取）
+                raw_message = json.dumps({
+                    "content": prompt,
+                    "images": [
+                        {
+                            "image_id": img.get("image_id", ""),
+                            "thumbnail": img.get("thumbnail", ""),
+                            "width": img.get("width", 0),
+                            "height": img.get("height", 0),
+                            "format": img.get("format", "webp"),
+                        }
+                        for img in images
+                    ],
+                }, ensure_ascii=False)
+            
             store.save_message(
                 session_id=sdk_sid,
                 msg_type="user",
                 role="user",
                 content=prompt,
+                raw_message=raw_message,
                 turn_index=result.metadata.get("num_turns", 1) - 1,
             )
 

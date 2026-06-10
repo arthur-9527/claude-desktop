@@ -43,6 +43,11 @@ class MessageType:
     # 模型管理
     MODEL_LIST = "model:list"              # 获取模型列表
     
+    # 图片相关
+    IMAGE_UPLOAD = "image:upload"          # 上传图片到缓存
+    IMAGE_SHOW = "image:show"              # 显示图片（用户/系统）
+    IMAGE_REQUEST = "image:request"        # 请求获取原图
+    
     # 会话管理
     SESSION_LIST = "session:list"          # 列出会话
     SESSION_INFO = "session:info"          # 会话信息
@@ -92,6 +97,7 @@ class TaskSubmitMessage:
     session_id: Optional[str] = None
     continue_session: bool = False
     metadata: Dict[str, Any] = field(default_factory=dict)
+    images: List[Dict[str, Any]] = field(default_factory=list)  # 图片数据列表
     
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -261,5 +267,69 @@ def create_system_error_message(error: str, details: Optional[Dict] = None) -> s
     msg = WSMessage(
         type=MessageType.SYSTEM_ERROR,
         data={"error": error, "details": details or {}},
+    )
+    return msg.to_json()
+
+
+# ===== 图片相关数据类 =====
+
+@dataclass
+class ImageUploadData:
+    """图片上传数据"""
+    image_id: str
+    base64_data: str
+    width: int
+    height: int
+    thumbnail: str
+    format: str = "webp"
+    
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class ImageShowData:
+    """图片展示数据"""
+    image_id: str
+    thumbnail: str
+    width: int
+    height: int
+    source: str = "user"  # user / system
+    format: str = "webp"
+    
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+def create_image_show_message(
+    image_id: str,
+    thumbnail: str,
+    width: int,
+    height: int,
+    source: str = "user",
+    format: str = "webp",
+) -> str:
+    """创建显示图片消息"""
+    data = ImageShowData(
+        image_id=image_id,
+        thumbnail=thumbnail,
+        width=width,
+        height=height,
+        source=source,
+        format=format,
+    )
+    msg = WSMessage(type=MessageType.IMAGE_SHOW, data=data.to_dict())
+    return msg.to_json()
+
+
+def create_image_upload_response(image_id: str, success: bool = True) -> str:
+    """创建图片上传响应消息"""
+    msg = WSMessage(
+        type=MessageType.IMAGE_UPLOAD,
+        data={
+            "image_id": image_id,
+            "success": success,
+            "event": "uploaded",
+        },
     )
     return msg.to_json()

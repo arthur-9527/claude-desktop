@@ -169,6 +169,12 @@ class BackendApp:
         continue_session = data.get("continue_session", False)
         metadata = data.get("metadata", {})
 
+        # 将图片数据传入 metadata（agent._execute_with_session 会提取）
+        images = data.get("images", [])
+        if images:
+            metadata["images"] = images
+            logger.info(f"[BackendApp] 收到图片: {len(images)} 张")
+
         # 提取前端选择的模型
         model_override = data.get("metadata", {}).get("model")
         if model_override:

@@ -20,8 +20,11 @@ from .message_types import (
     create_html_show_message,
     create_task_result_message,
     create_system_error_message,
+    create_image_show_message,
+    create_image_upload_response,
     TaskResultData,
 )
+from .image_cache import get_image_cache
 
 
 class AgentWSManager:
@@ -250,6 +253,131 @@ class AgentWSManager:
         msg = create_system_error_message(error=error, details=details)
         await self.broadcast(msg)
         logger.error(f"[AgentWSManager] 广播系统错误: {error}")
+    
+    # ===== 图片相关 =====
+    
+    async def broadcast_image_show(
+        self,
+        image_id: str,
+        thumbnail: str,
+        width: int,
+        height: int,
+        source: str = "system",
+        format: str = "webp",
+    ) -> None:
+        """广播图片展示消息
+        
+        Args:
+            image_id: 图片 ID
+            thumbnail: 缩略图 Base64
+            width: 原图宽度
+            height: 原图高度
+            source: 来源 (user/system)
+            format: 图片格式
+        """
+        msg = create_image_show_message(
+            image_id=image_id,
+            thumbnail=thumbnail,
+            width=width,
+            height=height,
+            source=source,
+            format=format,
+        )
+        await self.broadcast(msg)
+        logger.debug(
+            f"[AgentWSManager] 广播图片展示: id={image_id}, "
+            f"source={source}, {width}x{height}"
+        )
+    
+    async def handle_image_upload(self, data: dict) -> None:
+        """处理图片上传
+        
+        将图片存入内存缓存，返回 image_id 给前端确认。
+        
+        Args:
+            data: 上传数据，包含:
+                - image_id: 图片唯一标识
+                - base64_data: 720p 原图 Base64
+                - width: 原图宽度
+                - height: 原图高度
+                - thumbnail: 缩略图 Base64
+                - format: 图片格式
+        """
+        image_id = data.get("image_id", "")
+        base64_data = data.get("base64_data", "")
+        width = data.get("width", 0)
+        height = data.get("height", 0)
+        thumbnail = data.get("thumbnail", "")
+        format = data.get("format", "webp")
+        
+        if not image_id or not base64_data:
+            logger.warning("[AgentWSManager] 图片上传数据不完整")
+            return
+        
+        cache = get_image_cache()
+        cache.set(
+            image_id=image_id,
+            base64_data=base64_data,
+            width=width,
+            height=height,
+            thumbnail=thumbnail,
+            format=format,
+        )
+        
+        # 向前端确认上传成功
+        response = create_image_upload_response(image_id, success=True)
+        for ws in self._connections:
+            try:
+                await ws.send(response)
+            except Exception as e:
+                logger.warning(f"[AgentWSManager] 上传确认发送失败: {e}")
+        
+        logger.info(
+            f"[AgentWSManager] 图片已缓存: id={image_id}, "
+            f"{width}x{height}, format={format}, "
+            f"data={len(base64_data) // 1024}KB, "
+            f"total={cache.count}张, {cache.total_mb:.1f}MB"
+        )
+    
+    async def handle_image_request(self, data: dict) -> None:
+        """处理请求原图
+        
+        前端点击缩略图时请求获取 720p 原图。
+        
+        Args:
+            data: 请求数据，包含:
+                - image_id: 图片 ID
+        """
+        image_id = data.get("image_id", "")
+        if not image_id:
+            return
+        
+        cache = get_image_cache()
+        full_data = cache.get(image_id)
+        
+        if full_data:
+            # 返回原图数据
+            response = json.dumps({
+                "type": MessageType.IMAGE_REQUEST,
+                "data": {
+                    "image_id": image_id,
+                    "base64_data": full_data["base64_data"],
+                    "width": full_data["width"],
+                    "height": full_data["height"],
+                    "format": full_data["format"],
+                },
+                "timestamp": __import__("time").time(),
+            }, ensure_ascii=False)
+            
+            for ws in self._connections:
+                try:
+                    await ws.send(response)
+                except Exception as e:
+                    logger.warning(f"[AgentWSManager] 原图发送失败: {e}")
+            
+            logger.debug(f"[AgentWSManager] 返回原图: id={image_id}")
+        else:
+            logger.warning(f"[AgentWSManager] 图片不存在或已过期: id={image_id}")
     
     # ===== 消息处理 =====
     

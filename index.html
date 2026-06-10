@@ -693,6 +693,140 @@
       transform: scale(0.98);
     }
     
+    /* ===== 图片消息 ===== */
+    .message-images {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 6px;
+    }
+    
+    .message-image-wrapper {
+      position: relative;
+      border-radius: 10px;
+      overflow: hidden;
+      background: rgba(0, 0, 0, 0.2);
+    }
+    
+    .message-image {
+      display: block;
+      max-width: 240px;
+      max-height: 180px;
+      border-radius: 10px;
+      object-fit: cover;
+      cursor: pointer;
+      transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+    
+    .message-image:hover {
+      transform: scale(1.03);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+    }
+    
+    /* ===== 图片预览弹窗 ===== */
+    .image-preview-overlay {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: rgba(0, 0, 0, 0.88);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+      animation: imagePreviewFadeIn 0.2s ease;
+    }
+    
+    @keyframes imagePreviewFadeIn {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+    
+    .image-preview-close {
+      position: absolute;
+      top: 16px;
+      right: 16px;
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.15);
+      color: rgba(255, 255, 255, 0.8);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      z-index: 1001;
+    }
+    
+    .image-preview-close:hover {
+      background: rgba(255, 59, 48, 0.6);
+      color: #fff;
+      transform: scale(1.1);
+    }
+    
+    .image-preview-close svg {
+      width: 18px;
+      height: 18px;
+      display: block;
+    }
+    
+    .image-preview-img {
+      max-width: 90%;
+      max-height: 80%;
+      border-radius: 12px;
+      box-shadow: 0 8px 40px rgba(0, 0, 0, 0.5);
+      object-fit: contain;
+    }
+    
+    .image-preview-info {
+      position: absolute;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 4px 12px;
+      background: rgba(0, 0, 0, 0.5);
+      border-radius: 12px;
+      color: rgba(255, 255, 255, 0.6);
+      font-size: 11px;
+      letter-spacing: 0.3px;
+    }
+    
+    .image-preview-loading {
+      color: rgba(255, 255, 255, 0.5);
+      font-size: 14px;
+      animation: pulse 1.2s ease-in-out infinite;
+    }
+    
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.4; }
+    }
+    
+    /* ===== 上传区域图片预览 ===== */
+    .upload-image-preview {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    
+    .upload-thumb {
+      width: 32px;
+      height: 32px;
+      border-radius: 6px;
+      background-size: cover;
+      background-position: center;
+      flex-shrink: 0;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    
+    .upload-image-size {
+      font-size: 10px;
+      color: rgba(255, 255, 255, 0.4);
+    }
+    
     /* ===== 历史面板 ===== */
     .history-panel {
       position: absolute;

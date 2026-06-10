@@ -6,6 +6,7 @@
  * - 后端过程 → log:entry → 单行覆写过程状态
  * - 后端审批 → approval:request → 审批按钮
  * - 后端结果 → task:result → 最终气泡 + HTML 弹窗
+ * - 图片上传 → image:upload → 缩略图预览 → 发送 → image:show
  */
 
 import { wsClient } from './ws-client.js';
@@ -43,10 +44,109 @@ let modelDropdownOpen = false;
 
 // ===== 一般状态 =====
 let uploadedFiles: File[] = [];
+let uploadedImages: Array<{ imageId: string; thumbnail: string; base64: string; width: number; height: number; format: string }> = [];
 let currentStatusLine: HTMLElement | null = null;   // 当前过程状态行
 let currentApprovalBar: HTMLElement | null = null;  // 当前审批栏
 let currentHtmlContent: string = '';                 // 当前弹窗 HTML 内容（用于新窗口打开）
 let currentSessionId: string | null = null;           // 当前会话 ID（用于多轮对话）
+
+// ===== 图片处理 =====
+
+/** 检测 WebP 支持 */
+function supportsWebP(): boolean {
+  try {
+    return document.createElement('canvas').toDataURL('image/webp', 0.1).startsWith('data:image/webp');
+  } catch {
+    return false;
+  }
+}
+
+// qwopus-27b via LiteLLM 不支持 WebP，统一使用 JPEG
+const IMAGE_FORMAT = 'jpeg';
+const IMAGE_MIME = 'image/jpeg';
+
+/** 压缩图片到 720p，返回 Base64 */
+function compressImage(file: File, maxWidth = 1280, maxHeight = 720, quality = 0.8): Promise<{
+  base64: string;
+  width: number;
+  height: number;
+  format: string;
+}> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+
+      let { width, height } = img;
+      // 等比缩放
+      if (width > maxWidth || height > maxHeight) {
+        const ratio = Math.min(maxWidth / width, maxHeight / height);
+        width = Math.round(width * ratio);
+        height = Math.round(height * ratio);
+      }
+
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d')!;
+      ctx.drawImage(img, 0, 0, width, height);
+
+      const base64 = canvas.toDataURL(IMAGE_MIME, quality);
+      resolve({
+        base64: base64.split(',')[1], // 去掉 data:image/... 前缀
+        width,
+        height,
+        format: IMAGE_FORMAT,
+      });
+    };
+
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('图片加载失败'));
+    };
+    img.src = url;
+  });
+}
+
+/** 生成缩略图，maxSize 指最大宽度 */
+function generateThumbnail(base64Data: string, maxSize = 240, quality = 0.7): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      let { width, height } = img;
+      if (width > maxSize) {
+        const ratio = maxSize / width;
+        width = maxSize;
+        height = Math.round(height * ratio);
+      }
+
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d')!;
+      ctx.drawImage(img, 0, 0, width, height);
+
+      const thumb = canvas.toDataURL(IMAGE_MIME, quality);
+      resolve(thumb.split(',')[1]);
+    };
+    img.onerror = () => reject(new Error('缩略图生成失败'));
+    img.src = `data:${IMAGE_MIME};base64,${base64Data}`;
+  });
+}
+
+/** 检测文件是否为图片 */
+function isImageFile(file: File): boolean {
+  return file.type.startsWith('image/');
+}
+
+/** 生成唯一图片 ID（前端侧） */
+function generateImageId(): string {
+  const arr = new Uint8Array(12);
+  crypto.getRandomValues(arr);
+  return 'img_' + Array.from(arr).map(b => b.toString(16).padStart(2, '0')).join('');
+}
 
 // ===== 初始化 =====
 function init(): void {
@@ -143,33 +243,60 @@ function setupEventListeners(): void {
   minimizeBtn.addEventListener('click', () => {
     window.electronAPI?.toggleWindow();
   });
-
 }
 
 // ===== 消息发送 =====
-function sendMessage(): void {
+async function sendMessage(): Promise<void> {
   const content = messageInput.value.trim();
-  if (!content && uploadedFiles.length === 0) return;
+  const hasImages = uploadedImages.length > 0;
+  const hasFiles = uploadedFiles.length > 0;
+
+  if (!content && !hasImages && !hasFiles) return;
 
   // 移除欢迎消息
   removeWelcome();
 
-  // 1. 创建用户气泡
-  addUserBubble(content, uploadedFiles.map(f => f.name));
+  // 收集所有附件信息用于气泡显示
+  const fileNames = uploadedFiles.map(f => f.name);
+  const imageInfos = uploadedImages.map(img => ({
+    imageId: img.imageId,
+    thumbnail: img.thumbnail,
+    width: img.width,
+    height: img.height,
+    format: img.format,
+  }));
+
+  // 1. 创建用户气泡（显示缩略图 + 文件名）
+  addUserBubble(content, fileNames, imageInfos);
 
   // 2. 显示过程状态行
   showStatus('正在启动...');
 
   // 3. 通过 WebSocket 发送任务
   console.log('[App] 发送任务:', content, 'session=', currentSessionId, 'model=', currentModel);
-  const sent = wsClient.send('task:submit', {
+
+  const taskData: Record<string, unknown> = {
     prompt: content,
     session_id: currentSessionId,
     continue_session: currentSessionId !== null,
     metadata: {
       model: currentModel || undefined,
     },
-  });
+  };
+
+  // 图片随消息一起发送（不再单独上传）
+  if (hasImages) {
+    taskData.images = uploadedImages.map(img => ({
+      image_id: img.imageId,
+      base64_data: img.base64,
+      thumbnail: img.thumbnail,
+      width: img.width,
+      height: img.height,
+      format: img.format,
+    }));
+  }
+
+  const sent = wsClient.send('task:submit', taskData);
 
   if (!sent) {
     console.error('[App] ❌ WS 未连接，消息未发送！');
@@ -180,11 +307,16 @@ function sendMessage(): void {
   messageInput.value = '';
   messageInput.style.height = 'auto';
   uploadedFiles = [];
+  uploadedImages = [];
   renderUploadedFiles();
 }
 
 // ===== 气泡管理 =====
-function addUserBubble(text: string, files?: string[]): HTMLElement {
+function addUserBubble(
+  text: string,
+  files?: string[],
+  images?: Array<{ imageId: string; thumbnail: string; width: number; height: number; format: string }>
+): HTMLElement {
   const div = document.createElement('div');
   div.className = 'message user';
 
@@ -195,6 +327,30 @@ function addUserBubble(text: string, files?: string[]): HTMLElement {
   const contentDiv = document.createElement('div');
   contentDiv.className = 'message-content';
 
+  // 图片缩略图（滑动窗口）
+  if (images && images.length > 0) {
+    const imgContainer = document.createElement('div');
+    imgContainer.className = 'message-images';
+    images.forEach(img => {
+      const wrapper = document.createElement('div');
+      wrapper.className = 'message-image-wrapper';
+      const el = document.createElement('img');
+      el.className = 'message-image';
+      el.src = `data:image/${img.format};base64,${img.thumbnail}`;
+      el.style.width = img.width > 240 ? '240px' : img.width + 'px';
+      el.style.height = 'auto';
+      el.loading = 'lazy';
+      el.title = '点击查看原图';
+      el.addEventListener('click', () => {
+        requestImageView(img.imageId);
+      });
+      wrapper.appendChild(el);
+      imgContainer.appendChild(wrapper);
+    });
+    contentDiv.appendChild(imgContainer);
+  }
+
+  // 文件附件
   if (files && files.length > 0) {
     files.forEach(name => {
       const att = document.createElement('div');
@@ -218,7 +374,9 @@ function addUserBubble(text: string, files?: string[]): HTMLElement {
   return div;
 }
 
-function addAssistantBubble(text: string, panelHtml?: Record<string, unknown>): HTMLElement {
+function addAssistantBubble(text: string, panelHtml?: Record<string, unknown>, images?: Array<{
+  imageId: string; thumbnail: string; width: number; height: number; format: string; source: string;
+}>): HTMLElement {
   const div = document.createElement('div');
   div.className = 'message assistant';
 
@@ -228,6 +386,29 @@ function addAssistantBubble(text: string, panelHtml?: Record<string, unknown>): 
 
   const contentDiv = document.createElement('div');
   contentDiv.className = 'message-content';
+
+  // 图片缩略图
+  if (images && images.length > 0) {
+    const imgContainer = document.createElement('div');
+    imgContainer.className = 'message-images';
+    images.forEach(img => {
+      const wrapper = document.createElement('div');
+      wrapper.className = 'message-image-wrapper';
+      const el = document.createElement('img');
+      el.className = 'message-image';
+      el.src = `data:image/${img.format};base64,${img.thumbnail}`;
+      el.style.width = img.width > 240 ? '240px' : img.width + 'px';
+      el.style.height = 'auto';
+      el.loading = 'lazy';
+      el.title = '点击查看原图';
+      el.addEventListener('click', () => {
+        requestImageView(img.imageId);
+      });
+      wrapper.appendChild(el);
+      imgContainer.appendChild(wrapper);
+    });
+    contentDiv.appendChild(imgContainer);
+  }
 
   if (text) {
     const p = document.createElement('div');
@@ -326,17 +507,12 @@ function removeApprovalBar(): void {
 
 // ===== HTML 弹窗管理（独立 Electron 窗口） =====
 
-/**
- * 显示 HTML 弹窗（通过 Electron IPC 创建独立窗口）
- */
 function showHtmlPopup(html: string): void {
   currentHtmlContent = html;
 
-  // 使用 Electron 独立窗口（脱离聊天侧边栏）
   if (window.electronAPI?.openHtmlPopup) {
     window.electronAPI.openHtmlPopup(html);
   } else {
-    // 降级方案（非 Electron 环境）：使用浏览器新窗口
     const blob = new Blob([html], { type: 'text/html' });
     const url = URL.createObjectURL(blob);
     window.open(url, '_blank');
@@ -345,14 +521,108 @@ function showHtmlPopup(html: string): void {
   console.log('[App] 📄 HTML 弹窗已打开，内容长度:', html.length);
 }
 
-/**
- * 隐藏 HTML 弹窗
- */
 function hideHtmlPopup(): void {
   if (window.electronAPI?.closeHtmlPopup) {
     window.electronAPI.closeHtmlPopup();
   }
   console.log('[App] 📄 HTML 弹窗已关闭');
+}
+
+// ===== 图片预览弹窗 =====
+
+let imagePreviewOverlay: HTMLElement | null = null;
+
+/** 直接显示图片预览（无需后端请求） */
+function requestImageView(imageId: string): void {
+  // 在当前消息气泡中查找对应图片的 thumbnail
+  const imgEl = document.querySelector(`img[data-image-id="${imageId}"]`) as HTMLImageElement;
+  if (imgEl && imgEl.src) {
+    // 从 src 提取 base64 数据
+    const src = imgEl.src;
+    const parts = src.split(';base64,');
+    if (parts.length === 2) {
+      const base64 = parts[1];
+      const fmtMatch = src.match(/data:image\/(\w+);/);
+      const fmt = fmtMatch ? fmtMatch[1] : 'webp';
+      const w = parseInt(imgEl.getAttribute('data-width') || '0');
+      const h = parseInt(imgEl.getAttribute('data-height') || '0');
+      showImagePreview(base64, fmt, w, h);
+      return;
+    }
+  }
+  // 回退：从上传缓冲区查找
+  const uploaded = uploadedImages.find(img => img.imageId === imageId);
+  if (uploaded) {
+    showImagePreview(uploaded.base64, uploaded.format, uploaded.width, uploaded.height);
+  }
+}
+
+function showImageLoadingOverlay(): void {
+  removeImagePreview();
+
+  imagePreviewOverlay = document.createElement('div');
+  imagePreviewOverlay.className = 'image-preview-overlay';
+  imagePreviewOverlay.innerHTML = `
+    <div class="image-preview-close" id="image-preview-close">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </div>
+    <div class="image-preview-loading">加载中...</div>
+  `;
+  document.body.appendChild(imagePreviewOverlay);
+
+  imagePreviewOverlay.addEventListener('click', (e) => {
+    if (e.target === imagePreviewOverlay || (e.target as HTMLElement).id === 'image-preview-close') {
+      removeImagePreview();
+    }
+  });
+  document.addEventListener('keydown', handleImagePreviewEsc);
+}
+
+function handleImagePreviewEsc(e: KeyboardEvent): void {
+  if (e.key === 'Escape') {
+    removeImagePreview();
+  }
+}
+
+/** 显示图片预览（直接传入 base64） */
+function showImagePreview(base64Data: string, format: string, width: number, height: number): void {
+  if (!imagePreviewOverlay) {
+    imagePreviewOverlay = document.createElement('div');
+    imagePreviewOverlay.className = 'image-preview-overlay';
+    document.body.appendChild(imagePreviewOverlay);
+
+    imagePreviewOverlay.addEventListener('click', (e) => {
+      if (e.target === imagePreviewOverlay) {
+        removeImagePreview();
+      }
+    });
+    document.addEventListener('keydown', handleImagePreviewEsc);
+  }
+
+  const sizeInfo = (width > 0 && height > 0) ? `${width} × ${height}` : '';
+  imagePreviewOverlay.innerHTML = `
+    <div class="image-preview-close" id="image-preview-close">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </div>
+    ${sizeInfo ? `<div class="image-preview-info">${sizeInfo}</div>` : ''}
+    <img class="image-preview-img" src="data:image/${format};base64,${base64Data}" alt="图片预览" />
+  `;
+
+  const closeBtn = imagePreviewOverlay.querySelector('#image-preview-close');
+  if (closeBtn) {
+    closeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      removeImagePreview();
+    });
+  }
+}
+
+function removeImagePreview(): void {
+  if (imagePreviewOverlay) {
+    imagePreviewOverlay.remove();
+    imagePreviewOverlay = null;
+    document.removeEventListener('keydown', handleImagePreviewEsc);
+  }
 }
 
 // ===== 消息处理器注册 =====
@@ -377,7 +647,6 @@ function registerMessageHandlers(): void {
 
   // 任务结果 → 隐藏过程，显示最终气泡，自动弹出 HTML（首次完成时）
   wsClient.on('task:result', (data) => {
-    // 保存 session_id 用于后续多轮对话
     if (data.session_id) {
       currentSessionId = data.session_id as string;
       console.log('[App] 保存 session_id:', currentSessionId);
@@ -391,10 +660,8 @@ function registerMessageHandlers(): void {
       const duration = data.duration_ms as number || 0;
       const panelHtml = data.panel_html as Record<string, unknown> | undefined;
 
-      // 创建助手气泡（含 [📄 查看页面] 按钮）
       const bubble = addAssistantBubble(content, panelHtml);
 
-      // 追加耗时小标
       if (duration > 0) {
         const meta = document.createElement('div');
         meta.className = 'bubble-meta';
@@ -402,7 +669,6 @@ function registerMessageHandlers(): void {
         bubble.querySelector('.message-content')?.appendChild(meta);
       }
 
-      // 🔥 首次完成：自动弹出 HTML 弹窗
       if (panelHtml && panelHtml.html) {
         showHtmlPopup(panelHtml.html as string);
       }
@@ -417,6 +683,45 @@ function registerMessageHandlers(): void {
     const html = (data.html as string) || '';
     if (html) {
       showHtmlPopup(html);
+    }
+  });
+
+  // 图片上传确认
+  wsClient.on('image:upload', (data) => {
+    const imageId = data.image_id as string;
+    const success = data.success as boolean;
+    if (success && imageId) {
+      console.log('[App] ✅ 图片上传确认:', imageId);
+    }
+  });
+
+  // 图片展示（系统/用户图片）
+  wsClient.on('image:show', (data) => {
+    const imageId = data.image_id as string;
+    const thumbnail = data.thumbnail as string;
+    const width = data.width as number;
+    const height = data.height as number;
+    const source = (data.source as string) || 'system';
+    const format = (data.format as string) || 'webp';
+
+    console.log('[App] 🖼️ 收到图片展示:', imageId, source, `${width}x${height}`);
+
+    if (source === 'user') {
+      addUserBubble('', [], [{ imageId, thumbnail, width, height, format }]);
+    } else {
+      addAssistantBubble('', undefined, [{ imageId, thumbnail, width, height, format, source }]);
+    }
+  });
+
+  // 图片原图返回
+  wsClient.on('image:request', (data) => {
+    const base64Data = data.base64_data as string;
+    const width = data.width as number;
+    const height = data.height as number;
+    const format = (data.format as string) || 'webp';
+
+    if (base64Data) {
+      showImagePreview(base64Data, format, width, height);
     }
   });
 
@@ -460,7 +765,6 @@ function registerMessageHandlers(): void {
         historyPanel.classList.remove('open');
         console.log('[App] 切换到会话:', sesId);
         removeWelcome();
-        // 清空当前消息区并加载历史消息
         clearMessages();
         showStatus('加载历史消息...');
         wsClient.send('session:messages', { session_id: sesId });
@@ -497,7 +801,6 @@ function registerMessageHandlers(): void {
     checked.forEach((cb) => {
       wsClient.send('session:delete', { session_id: cb.dataset.sessionId });
     });
-    // 延迟刷新列表
     setTimeout(() => {
       wsClient.send('session:list', { limit: 50 });
     }, 300);
@@ -540,7 +843,6 @@ function registerMessageHandlers(): void {
 
     availableModels = models;
 
-    // 恢复用户上次选择的模型
     const savedModel = localStorage.getItem('selected-model');
 
     if (models.length === 0) {
@@ -549,14 +851,12 @@ function registerMessageHandlers(): void {
       return;
     }
 
-    // 确定选中值
     currentModel = savedModel || configuredModel || models[0];
     if (!models.includes(currentModel)) {
       currentModel = models[0];
       localStorage.removeItem('selected-model');
     }
 
-    // 更新显示
     updateModelDisplay();
     console.log('[App] 模型下拉已填充，选中:', currentModel);
   });
@@ -573,7 +873,6 @@ function toggleModelDropdown(): void {
 }
 
 function openModelDropdown(): void {
-  // 重建选项
   modelDropdown.innerHTML = '';
   availableModels.forEach((m) => {
     const div = document.createElement('div');
@@ -608,9 +907,6 @@ function updateModelDisplay(): void {
 
 // ===== 工具函数 =====
 
-/**
- * 将后端 log message 转换为自然的过程描述
- */
 function formatLogMessage(msg: string): string {
   if (!msg) return '处理中...';
 
@@ -640,7 +936,6 @@ function formatLogMessage(msg: string): string {
     return '处理中...';
   }
 
-  // 默认直接截取显示
   return `${msg.slice(0, 40)}${msg.length > 40 ? '...' : ''}`;
 }
 
@@ -667,13 +962,11 @@ function removeWelcome(): void {
   if (welcome) welcome.remove();
 }
 
-/** 清空消息区（不含欢迎消息） */
 function clearMessages(): void {
   const bubbles = messagesContainer.querySelectorAll('.message');
   bubbles.forEach(b => b.remove());
 }
 
-/** 渲染历史消息列表 */
 function renderHistoryMessages(msgs: Array<Record<string, unknown>>): void {
   hideStatus();
   if (!msgs || msgs.length === 0) {
@@ -686,13 +979,15 @@ function renderHistoryMessages(msgs: Array<Record<string, unknown>>): void {
     const msgType = (m.type as string) || 'user';
     const content = (m.content as string) || '';
     const role = (m.role as string) || 'user';
+    const rawMessage = m.raw_message as string | undefined;
 
     if (!content && msgType !== 'thinking') return;
 
     if (role === 'user' || msgType === 'user') {
-      addUserBubble(content);
+      // 解析 raw_message 中的图片数据
+      const images = parseImagesFromRaw(rawMessage);
+      addUserBubble(content, undefined, images);
     } else if (msgType === 'tool_use') {
-      // 工具调用
       const div = document.createElement('div');
       div.className = 'message assistant tool-msg';
       let toolLabel = content;
@@ -706,12 +1001,29 @@ function renderHistoryMessages(msgs: Array<Record<string, unknown>>): void {
       `;
       messagesContainer.appendChild(div);
     } else {
-      // assistant / tool_result / result
       addAssistantBubble(content);
     }
   });
 
   showStatus('历史消息加载完成');
+}
+
+/** 从 raw_message JSON 解析图片数据 */
+function parseImagesFromRaw(rawMessage?: string): Array<{ imageId: string; thumbnail: string; width: number; height: number; format: string }> | undefined {
+  if (!rawMessage) return undefined;
+  try {
+    const parsed = JSON.parse(rawMessage);
+    if (parsed.images && Array.isArray(parsed.images) && parsed.images.length > 0) {
+      return parsed.images.map((img: Record<string, unknown>) => ({
+        imageId: (img.image_id as string) || '',
+        thumbnail: (img.thumbnail as string) || '',
+        width: (img.width as number) || 0,
+        height: (img.height as number) || 0,
+        format: (img.format as string) || 'webp',
+      }));
+    }
+  } catch { /* ignore parse errors for non-image raw_message */ }
+  return undefined;
 }
 
 function scrollToBottom(): void {
@@ -721,35 +1033,94 @@ function scrollToBottom(): void {
 // ===== 文件处理 =====
 function handleFileSelect(): void {
   const files = Array.from(fileInput.files || []);
-  addFiles(files);
+  processUploadedFiles(files);
   fileInput.value = '';
 }
 
 function handleFileDrop(e: DragEvent): void {
   const files = Array.from(e.dataTransfer?.files || []);
-  addFiles(files);
+  processUploadedFiles(files);
 }
 
-function addFiles(files: File[]): void {
-  uploadedFiles.push(...files);
+async function processUploadedFiles(files: File[]): Promise<void> {
+  for (const file of files) {
+    if (isImageFile(file)) {
+      // 图片：压缩并本地缓存（随消息一起发送到后端）
+      try {
+        showStatus('压缩图片中...');
+        const compressed = await compressImage(file);
+        const thumbnail = await generateThumbnail(compressed.base64, 240, 0.7);
+        const imageId = generateImageId();
+
+        // 本地缓存（base64 + thumbnail），发送消息时一起发出
+        uploadedImages.push({
+          imageId,
+          thumbnail,
+          base64: compressed.base64,
+          width: compressed.width,
+          height: compressed.height,
+          format: compressed.format,
+        });
+
+        console.log(`[App] 📷 图片已压缩: ${imageId} (${compressed.width}x${compressed.height}, ${compressed.format})`);
+      } catch (e) {
+        console.error('[App] 图片处理失败:', e);
+        showStatus('图片处理失败，请重试');
+        uploadedFiles.push(file);
+      }
+    } else {
+      uploadedFiles.push(file);
+    }
+  }
+
+  hideStatus();
   renderUploadedFiles();
 }
 
 function renderUploadedFiles(): void {
   uploadFilesContainer.innerHTML = '';
+
+  // 图片预览
+  uploadedImages.forEach((img, index) => {
+    const div = document.createElement('div');
+    div.className = 'upload-file upload-image-preview';
+    div.innerHTML = `
+      <span class="upload-thumb" style="background-image:url(data:image/${img.format};base64,${img.thumbnail})"></span>
+      <span class="upload-image-size">${img.width}×${img.height}</span>
+      <span class="remove-file" data-image-index="${index}">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="width:14px;height:14px"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </span>
+    `;
+    uploadFilesContainer.appendChild(div);
+  });
+
+  // 普通文件
   uploadedFiles.forEach((file, index) => {
     const div = document.createElement('div');
     div.className = 'upload-file';
     div.innerHTML = `
       <span><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px;vertical-align:middle"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg></span>
       <span>${file.name}</span>
-      <span class="remove-file" data-index="${index}"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></span>
+      <span class="remove-file" data-index="${index}">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="width:14px;height:14px"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </span>
     `;
     uploadFilesContainer.appendChild(div);
   });
-  uploadFilesContainer.querySelectorAll('.remove-file').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      const idx = parseInt((e.target as HTMLElement).dataset.index || '0');
+
+  // 绑定删除事件 — 图片
+  uploadFilesContainer.querySelectorAll('.remove-file[data-image-index]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const idx = parseInt((btn as HTMLElement).dataset.imageIndex || '0');
+      uploadedImages.splice(idx, 1);
+      renderUploadedFiles();
+    });
+  });
+
+  // 绑定删除事件 — 文件
+  uploadFilesContainer.querySelectorAll('.remove-file[data-index]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const idx = parseInt((btn as HTMLElement).dataset.index || '0');
       uploadedFiles.splice(idx, 1);
       renderUploadedFiles();
     });
