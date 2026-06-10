@@ -36,4 +36,5 @@ venv/
 
 #data
 data/
+backend/data/
 backend/__pycache__/*
