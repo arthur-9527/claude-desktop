@@ -1147,6 +1147,12 @@ function renderHistoryMessages(msgs: Array<Record<string, unknown>>): void {
       const images = parseImagesFromRaw(rawMessage);
       addUserBubble(content, undefined, images);
     } else if (msgType === 'tool_use') {
+      // 跳过所有 MCP 工具调用（不在聊天窗口显示）
+      try {
+        const tc = JSON.parse(content);
+        const toolName = tc.tool || '';
+        if (toolName.startsWith('mcp__')) return;
+      } catch {}
       const div = document.createElement('div');
       div.className = 'message assistant tool-msg';
       let toolLabel = content;
