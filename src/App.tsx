@@ -1,0 +1,423 @@
+import React, { useState, useEffect, useCallback, useRef, createContext, useContext } from 'react';
+import { wsClient } from './ws-client';
+import { marked } from 'marked';
+import { TitleBar } from './components/TitleBar';
+import { MessagesArea } from './components/MessagesArea';
+import { QuickCommands } from './components/QuickCommands';
+import { InputBar } from './components/InputBar';
+import { ProcessZone } from './components/ProcessZone';
+import { SettingsPanel } from './components/SettingsPanel';
+import { HistoryPanel } from './components/HistoryPanel';
+
+// ===== Types =====
+export interface ImageAttachment {
+  imageId: string;
+  thumbnail: string;
+  base64: string;
+  width: number;
+  height: number;
+  format: string;
+}
+
+export interface Message {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  files?: string[];
+  images?: Array<{
+    imageId: string;
+    thumbnail: string;
+    width: number;
+    height: number;
+    format: string;
+    source?: string;
+  }>;
+  panelHtml?: Record<string, unknown>;
+  durationMs?: number;
+}
+
+export interface ApprovalData {
+  id: string;
+  title: string;
+  content: string;
+  toolName: string;
+}
+
+type WsStatus = 'connecting' | 'connected' | 'error';
+
+// ===== Context =====
+interface AppContextType {
+  wsStatus: WsStatus;
+  messages: Message[];
+  processText: string;
+  approvalData: ApprovalData | null;
+  currentSessionId: string | null;
+  currentModel: string;
+  availableModels: string[];
+  modelDropdownOpen: boolean;
+  toggleModelDropdown: () => void;
+  closeModelDropdown: () => void;
+  selectModel: (model: string) => void;
+  sendMessage: (text: string, images: ImageAttachment[], files: File[]) => void;
+  handleQuickCommand: (cmd: string) => void;
+  newSession: () => void;
+  showSettings: boolean;
+  setShowSettings: (v: boolean) => void;
+  showHistory: boolean;
+  setShowHistory: (v: boolean) => void;
+  scrollToBottomRef: React.RefObject<HTMLDivElement | null>;
+}
+
+const AppContext = createContext<AppContextType>(null!);
+export const useApp = () => useContext(AppContext);
+
+// ===== Image processing =====
+
+export function generateImageId(): string {
+  const arr = new Uint8Array(12);
+  crypto.getRandomValues(arr);
+  return 'img_' + Array.from(arr).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function compressImage(file: File, maxWidth = 1280, maxHeight = 720, quality = 0.8): Promise<{
+  base64: string; width: number; height: number; format: string;
+}> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      let { width, height } = img;
+      if (width > maxWidth || height > maxHeight) {
+        const ratio = Math.min(maxWidth / width, maxHeight / height);
+        width = Math.round(width * ratio);
+        height = Math.round(height * ratio);
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d')!;
+      ctx.drawImage(img, 0, 0, width, height);
+      const base64 = canvas.toDataURL('image/jpeg', quality);
+      resolve({ base64: base64.split(',')[1], width, height, format: 'jpeg' });
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('图片加载失败')); };
+    img.src = url;
+  });
+}
+
+export function generateThumbnail(base64Data: string, maxSize = 240, quality = 0.7): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      let { width, height } = img;
+      if (width > maxSize) {
+        const ratio = maxSize / width;
+        width = maxSize;
+        height = Math.round(height * ratio);
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d')!;
+      ctx.drawImage(img, 0, 0, width, height);
+      resolve(canvas.toDataURL('image/jpeg', quality).split(',')[1]);
+    };
+    img.onerror = () => reject(new Error('缩略图生成失败'));
+    img.src = `data:image/jpeg;base64,${base64Data}`;
+  });
+}
+
+// Marked setup
+marked.setOptions({ breaks: true, gfm: true });
+
+// ===== Helpers =====
+function formatLogMessage(msg: string): string {
+  if (!msg) return '处理中...';
+  const lower = msg.toLowerCase();
+  if (lower.startsWith('thinking') || lower.startsWith('thinking:')) return '正在思考...';
+  if (lower.startsWith('output') || lower.startsWith('output:')) {
+    const text = msg.replace(/^output:?\s*/i, '').slice(0, 50);
+    return `${text}${msg.length > 50 ? '...' : ''}`;
+  }
+  if (lower.startsWith('tool result') || lower.startsWith('tool result:')) {
+    const text = msg.replace(/^tool result:?\s*/i, '').slice(0, 40);
+    return `${text}${msg.length > 40 ? '...' : ''}`;
+  }
+  if (lower.includes('任务开始')) return '正在启动...';
+  if (lower.includes('任务完成') || lower.includes('执行完成')) return '完成！';
+  if (lower.includes('任务失败') || lower.includes('任务错误')) return '执行出错...';
+  if (lower.includes('错误') || lower.includes('error')) return '处理中...';
+  return `${msg.slice(0, 40)}${msg.length > 40 ? '...' : ''}`;
+}
+
+// ===== App Component =====
+export function App() {
+  const [wsStatus, setWsStatus] = useState<WsStatus>('error');
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [processText, setProcessText] = useState('');
+  const [approvalData, setApprovalData] = useState<ApprovalData | null>(null);
+  const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
+  const [currentModel, setCurrentModel] = useState('');
+  const [availableModels, setAvailableModels] = useState<string[]>([]);
+  const [modelDropdownOpen, setModelDropdownOpen] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const scrollToBottomRef = useRef<HTMLDivElement | null>(null);
+
+  const msgIdCounter = useRef(0);
+  const nextId = () => `msg_${++msgIdCounter.current}`;
+
+  // WS status binding
+  useEffect(() => {
+    wsClient.onStatusChange((status) => {
+      setWsStatus(status);
+      if (status === 'connected') {
+        wsClient.send('model:list', {});
+      }
+    });
+    wsClient.connect();
+  }, []);
+
+  // Register WS message handlers
+  useEffect(() => {
+    const handlers: Array<[string, (data: Record<string, unknown>) => void]> = [
+      ['log:entry', (data) => {
+        const msg = (data.message as string) || '';
+        setProcessText(formatLogMessage(msg));
+      }],
+      ['approval:request', (data) => {
+        const metadata = (data.metadata as Record<string, unknown>) || {};
+        setApprovalData({
+          id: data.id as string,
+          title: (data.title as string) || '工具调用确认',
+          content: (data.content as string) || '',
+          toolName: (metadata.tool_name as string) || '',
+        });
+        setProcessText('');
+      }],
+      ['approval:cancel', () => {
+        setApprovalData(null);
+        setProcessText('继续执行...');
+      }],
+      ['task:result', (data) => {
+        if (data.session_id) setCurrentSessionId(data.session_id as string);
+        setProcessText('');
+        setApprovalData(null);
+        if (data.success) {
+          const content = (data.content as string) || '';
+          const panelHtml = data.panel_html as Record<string, unknown> | undefined;
+          const duration = data.duration_ms as number || 0;
+          setMessages(prev => [...prev, {
+            id: nextId(), role: 'assistant' as const, text: content, panelHtml, durationMs: duration,
+          }]);
+          if (panelHtml?.html) {
+            window.electronAPI?.openHtmlPopup(panelHtml.html as string);
+          }
+        } else {
+          const error = (data.error as string) || '未知错误';
+          setMessages(prev => [...prev, { id: nextId(), role: 'assistant' as const, text: `执行失败: ${error}` }]);
+        }
+      }],
+      ['html:show', (data) => {
+        const html = (data.html as string) || '';
+        if (html) window.electronAPI?.openHtmlPopup(html);
+      }],
+      ['image:upload', (data) => {
+        if (data.image_id && data.success) console.log('[App] ✅ 图片上传确认:', data.image_id);
+      }],
+      ['image:show', (data) => {
+        const img = {
+          imageId: data.image_id as string,
+          thumbnail: data.thumbnail as string,
+          width: data.width as number,
+          height: data.height as number,
+          format: (data.format as string) || 'webp',
+          source: (data.source as string) || 'system',
+        };
+        if (img.source === 'user') {
+          setMessages(prev => [...prev, { id: nextId(), role: 'user' as const, text: '', images: [img] }]);
+        } else {
+          setMessages(prev => [...prev, { id: nextId(), role: 'assistant' as const, text: '', images: [img] }]);
+        }
+      }],
+      ['session:messages', (data) => {
+        const msgs = (data.messages as Array<Record<string, unknown>>) || [];
+        if (msgs.length === 0) { setProcessText('该会话无消息记录'); return; }
+        const newMsgs: Message[] = [];
+        msgs.forEach((m) => {
+          const msgType = (m.type as string) || 'user';
+          const content = (m.content as string) || '';
+          const role = (m.role as string) || 'user';
+          const rawMessage = m.raw_message as string | undefined;
+          if (!content && msgType !== 'thinking') return;
+          if (role === 'user' || msgType === 'user') {
+            newMsgs.push({ id: nextId(), role: 'user', text: content, images: parseImagesFromRaw(rawMessage) });
+          } else if (msgType !== 'tool_use') {
+            let panelHtml: Record<string, unknown> | undefined;
+            if (rawMessage) {
+              try { const p = JSON.parse(rawMessage); if (p.panel_html) panelHtml = p.panel_html; } catch {}
+            }
+            newMsgs.push({ id: nextId(), role: 'assistant', text: content, panelHtml });
+          }
+        });
+        setMessages(newMsgs);
+        setProcessText('历史消息加载完成');
+      }],
+      ['session:delete', () => { wsClient.send('session:list', { limit: 50 }); }],
+      ['system:error', (data) => {
+        setProcessText('');
+        setApprovalData(null);
+        const error = (data.error as string) || '系统错误';
+        setMessages(prev => [...prev, { id: nextId(), role: 'assistant' as const, text: `系统错误: ${error}` }]);
+      }],
+      ['model:list', (data) => {
+        const models = (data.models as string[]) || [];
+        const configuredModel = (data.current as string) || '';
+        setAvailableModels(models);
+        if (models.length === 0) return;
+        const savedModel = localStorage.getItem('selected-model');
+        let model = savedModel || configuredModel || models[0];
+        if (!models.includes(model)) { model = models[0]; localStorage.removeItem('selected-model'); }
+        setCurrentModel(model);
+      }],
+    ];
+
+    handlers.forEach(([type, handler]) => wsClient.on(type, handler));
+
+    // Desktop control handlers
+    async function handleDesktopRequest(data: Record<string, unknown>, fn: () => Promise<any>) {
+      const requestId = data._requestId as string;
+      try {
+        const result = await fn();
+        wsClient.send('desktop:response', { requestId, ...result });
+      } catch (e: any) {
+        wsClient.send('desktop:response', { requestId, success: false, error: e.message || String(e) });
+      }
+    }
+
+    const dt = (fn: (...args: any[]) => Promise<any>, ...args: any[]) => fn(...args).catch(() => ({ success: false, error: 'electronAPI 不可用' }));
+
+    wsClient.on('desktop:screenshot', (d) => handleDesktopRequest(d, () => window.electronAPI?.desktopScreenshot?.({ quality: (d.quality as number) ?? 60, maxWidth: (d.maxWidth as number) ?? 1366, maxHeight: (d.maxHeight as number) ?? 768 }) ?? Promise.resolve({ success: false, error: 'electronAPI 不可用' })));
+    wsClient.on('desktop:screen:info', (d) => handleDesktopRequest(d, () => window.electronAPI?.desktopScreenInfo?.() ?? Promise.resolve({ success: false, error: 'electronAPI 不可用' })));
+    wsClient.on('desktop:mouse:move', (d) => handleDesktopRequest(d, () => window.electronAPI?.desktopMouseMove?.({ x: (d.x as number) ?? 500, y: (d.y as number) ?? 500 }) ?? Promise.resolve({ success: false, error: 'electronAPI 不可用' })));
+    wsClient.on('desktop:mouse:drag', (d) => handleDesktopRequest(d, () => window.electronAPI?.desktopMouseDrag?.({ x: (d.x as number) ?? 500, y: (d.y as number) ?? 500 }) ?? Promise.resolve({ success: false, error: 'electronAPI 不可用' })));
+    wsClient.on('desktop:mouse:scroll', (d) => handleDesktopRequest(d, () => window.electronAPI?.desktopMouseScroll?.({ direction: (d.direction as string) ?? 'down', amount: (d.amount as number) ?? 1 }) ?? Promise.resolve({ success: false, error: 'electronAPI 不可用' })));
+    wsClient.on('desktop:mouse:leftClick', (d) => handleDesktopRequest(d, () => window.electronAPI?.desktopMouseLeftClick?.(d.x !== undefined && d.y !== undefined ? { x: d.x as number, y: d.y as number } : undefined) ?? Promise.resolve({ success: false, error: 'electronAPI 不可用' })));
+    wsClient.on('desktop:mouse:rightClick', (d) => handleDesktopRequest(d, () => window.electronAPI?.desktopMouseRightClick?.(d.x !== undefined && d.y !== undefined ? { x: d.x as number, y: d.y as number } : undefined) ?? Promise.resolve({ success: false, error: 'electronAPI 不可用' })));
+    wsClient.on('desktop:mouse:doubleClick', (d) => handleDesktopRequest(d, () => window.electronAPI?.desktopMouseDoubleClick?.(d.x !== undefined && d.y !== undefined ? { x: d.x as number, y: d.y as number } : undefined) ?? Promise.resolve({ success: false, error: 'electronAPI 不可用' })));
+    wsClient.on('desktop:mouse:pressLeft', (d) => handleDesktopRequest(d, () => window.electronAPI?.desktopMousePressLeft?.() ?? Promise.resolve({ success: false, error: 'electronAPI 不可用' })));
+    wsClient.on('desktop:mouse:releaseLeft', (d) => handleDesktopRequest(d, () => window.electronAPI?.desktopMouseReleaseLeft?.() ?? Promise.resolve({ success: false, error: 'electronAPI 不可用' })));
+    wsClient.on('desktop:mouse:position', (d) => handleDesktopRequest(d, () => window.electronAPI?.desktopMousePosition?.() ?? Promise.resolve({ success: false, error: 'electronAPI 不可用' })));
+    wsClient.on('desktop:keyboard:type', (d) => handleDesktopRequest(d, () => window.electronAPI?.desktopKeyboardType?.({ text: (d.text as string) ?? '' }) ?? Promise.resolve({ success: false, error: 'electronAPI 不可用' })));
+    wsClient.on('desktop:keyboard:hotkey', (d) => handleDesktopRequest(d, () => window.electronAPI?.desktopKeyboardHotkey?.({ keys: (d.keys as string[]) ?? [] }) ?? Promise.resolve({ success: false, error: 'electronAPI 不可用' })));
+    wsClient.on('desktop:keyboard:press', (d) => handleDesktopRequest(d, () => window.electronAPI?.desktopKeyboardPress?.({ key: (d.key as string) ?? '' }) ?? Promise.resolve({ success: false, error: 'electronAPI 不可用' })));
+    wsClient.on('desktop:keyboard:release', (d) => handleDesktopRequest(d, () => window.electronAPI?.desktopKeyboardRelease?.({ key: (d.key as string) ?? '' }) ?? Promise.resolve({ success: false, error: 'electronAPI 不可用' })));
+  }, []);
+
+  // Send message
+  const sendMessage = useCallback(async (text: string, uploadedImages: ImageAttachment[], uploadedFiles: File[]) => {
+    if (!text && uploadedImages.length === 0 && uploadedFiles.length === 0) return;
+
+    const fileNames = uploadedFiles.map(f => f.name);
+    const imageInfos = uploadedImages.map(img => ({
+      imageId: img.imageId,
+      thumbnail: img.thumbnail,
+      width: img.width,
+      height: img.height,
+      format: img.format,
+    }));
+
+    setMessages(prev => [...prev, {
+      id: nextId(), role: 'user', text, files: fileNames, images: imageInfos,
+    }]);
+
+    setProcessText('正在启动...');
+
+    const taskData: Record<string, unknown> = {
+      prompt: text,
+      session_id: currentSessionId,
+      continue_session: currentSessionId !== null,
+      metadata: { model: currentModel || undefined },
+    };
+
+    if (uploadedImages.length > 0) {
+      taskData.images = uploadedImages.map(img => ({
+        image_id: img.imageId,
+        base64_data: img.base64,
+        thumbnail: img.thumbnail,
+        width: img.width,
+        height: img.height,
+        format: img.format,
+      }));
+    }
+
+    const sent = wsClient.send('task:submit', taskData);
+    if (!sent) setProcessText('未连接到后端，请检查后端是否运行');
+  }, [currentSessionId, currentModel]);
+
+  const handleQuickCommand = useCallback((cmd: string) => {
+    const el = document.getElementById('message-input') as HTMLTextAreaElement | null;
+    if (el) {
+      el.value = cmd;
+      el.focus();
+      el.style.height = 'auto';
+      el.style.height = Math.min(el.scrollHeight, 120) + 'px';
+    }
+  }, []);
+
+  const toggleModelDropdown = useCallback(() => setModelDropdownOpen(prev => !prev), []);
+  const closeModelDropdown = useCallback(() => setModelDropdownOpen(false), []);
+  const selectModel = useCallback((model: string) => {
+    setCurrentModel(model);
+    localStorage.setItem('selected-model', model);
+    setModelDropdownOpen(false);
+  }, []);
+
+  const newSession = useCallback(() => {
+    setCurrentSessionId(null);
+    setMessages([]);
+    setProcessText('');
+    setApprovalData(null);
+  }, []);
+
+  const ctx: AppContextType = {
+    wsStatus, messages, processText, approvalData,
+    currentSessionId, currentModel, availableModels,
+    modelDropdownOpen, toggleModelDropdown, closeModelDropdown, selectModel,
+    sendMessage, handleQuickCommand, newSession,
+    showSettings, setShowSettings, showHistory, setShowHistory,
+    scrollToBottomRef,
+  };
+
+  return (
+    <AppContext.Provider value={ctx}>
+      <div className="sidebar">
+        <TitleBar />
+        <MessagesArea />
+        <ProcessZone />
+        <QuickCommands />
+        <InputBar />
+        {showSettings && <SettingsPanel />}
+        {showHistory && <HistoryPanel />}
+      </div>
+    </AppContext.Provider>
+  );
+}
+
+function parseImagesFromRaw(rawMessage?: string): Array<{ imageId: string; thumbnail: string; width: number; height: number; format: string }> | undefined {
+  if (!rawMessage) return undefined;
+  try {
+    const parsed = JSON.parse(rawMessage);
+    if (parsed.images && Array.isArray(parsed.images) && parsed.images.length > 0) {
+      return parsed.images.map((img: Record<string, unknown>) => ({
+        imageId: (img.image_id as string) || '',
+        thumbnail: (img.thumbnail as string) || '',
+        width: (img.width as number) || 0,
+        height: (img.height as number) || 0,
+        format: (img.format as string) || 'webp',
+      }));
+    }
+  } catch {}
+  return undefined;
+}
