@@ -28,12 +28,22 @@ const BACKEND_WS_URL = `ws://${BACKEND_HOST}:${BACKEND_PORT}`;
  * 优先级: backend/.venv > conda > 系统 python
  */
 function findPython(): { cmd: string; args: string[]; cwd: string } {
+  // 1. 打包后：检测 resources/ai-backend.exe
+  if (app.isPackaged) {
+    const packagedBackend = path.join(process.resourcesPath, 'ai-backend.exe');
+    if (fs.existsSync(packagedBackend)) {
+      console.log(`[Main] Using packaged backend: ${packagedBackend}`);
+      return { cmd: packagedBackend, args: [], cwd: path.dirname(packagedBackend) };
+    }
+    console.warn(`[Main] Packaged backend not found at: ${packagedBackend}`);
+  }
+
   const projectDir = path.join(__dirname, '..');  // D:\claude-desktop
   const backendDir = path.join(projectDir, 'backend');
   // 使用 python -m backend.main 以支持相对导入
   const moduleArgs = ['-m', 'backend.main'];
 
-  // 1. venv - .venv (Windows)
+  // 2. venv - .venv (Windows)
   const venvPythonWin1 = path.join(backendDir, '.venv', 'Scripts', 'python.exe');
   if (process.platform === 'win32' && fs.existsSync(venvPythonWin1)) {
     console.log(`[Main] Using venv python: ${venvPythonWin1}`);
@@ -131,7 +141,15 @@ function stopBackend(): void {
   if (backendProcess && !backendProcess.killed) {
     console.log('[Main] Stopping backend...');
     try {
-      backendProcess.kill();
+      if (process.platform === 'win32') {
+        // Windows: 使用 taskkill 强制杀死进程树（解决子进程残留问题）
+        const pid = backendProcess.pid;
+        if (pid) {
+          spawn('taskkill', ['/pid', String(pid), '/f', '/t']);
+        }
+      } else {
+        backendProcess.kill('SIGTERM');
+      }
     } catch (e) {
       console.error('[Main] Failed to kill backend:', e);
     }

@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "concurrently \"vite\" \"tsc -p tsconfig-electron.json && electron .\"",
     "build": "tsc -p tsconfig-electron.json && vite build",
-    "build:win": "npm run build && electron-builder --win portable",
+    "build:backend": "backend\\venv\\Scripts\\python.exe -m PyInstaller backend\\run.spec --distpath backend\\dist --workpath backend\\build --clean",
+    "build:win": "npm run build:backend && npm run build && electron-builder --win portable",
     "build:linux": "npm run build && electron-builder --linux"
   },
   "build": {
@@ -26,6 +27,10 @@
       {
         "from": "assets",
         "to": "assets"
+      },
+      {
+        "from": "backend/dist/ai-backend.exe",
+        "to": "ai-backend.exe"
       }
     ],
     "linux": {

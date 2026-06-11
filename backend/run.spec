@@ -7,8 +7,8 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=[
-        # 包含 .claude 目录（persona.md 等），与 exe 同目录
-        ('.claude', '.claude'),
+        # 包含 .claude 目录（persona.md 等），打包到 backend/.claude
+        ('.claude', 'backend/.claude'),
     ],
     hiddenimports=[
         'backend',
