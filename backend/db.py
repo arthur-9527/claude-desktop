@@ -8,6 +8,7 @@
 """
 
 import sqlite3
+import sys
 import time
 import threading
 from pathlib import Path
@@ -16,7 +17,26 @@ from loguru import logger
 
 # ===== 数据库路径 =====
 
-DB_DIR = Path(__file__).parent / "data"
+def get_data_dir() -> Path:
+    """获取数据目录路径（兼容开发环境和 PyInstaller 打包环境）
+
+    开发环境: backend/data/
+    PyInstaller --onedir 打包后: resources/data/
+    """
+    if getattr(sys, 'frozen', False):
+        # PyInstaller 打包后: sys.executable 在 ai-backend/ 或 resources/ 下
+        exe_dir = Path(sys.executable).parent
+        # --onedir 模式: exe_dir = resources/ai-backend/ → data/ 在 resources/data/
+        # --onefile 旧模式: exe_dir = resources/ → data/ 在 resources/data/
+        if exe_dir.name in ('ai-backend', 'resources'):
+            return exe_dir.parent / 'data' if exe_dir.name == 'ai-backend' else exe_dir / 'data'
+        return exe_dir / 'data'
+    else:
+        # 开发环境: backend/data/
+        return Path(__file__).parent / 'data'
+
+
+DB_DIR = get_data_dir()
 DB_PATH = DB_DIR / "sessions.db"
 
 # ===== Schema 版本 =====

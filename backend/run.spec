@@ -78,3 +78,15 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
 )
+
+# 使用 onedir 模式：exe + 依赖文件夹，无需临时解压
+# 输出: dist/ai-backend/
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=True,
+    upx_exclude=[],
+    name='ai-backend',
+)

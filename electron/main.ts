@@ -72,9 +72,9 @@ const BACKEND_WS_URL = `ws://${BACKEND_HOST}:${BACKEND_PORT}`;
  * 优先级: backend/.venv > conda > 系统 python
  */
 function findPython(): { cmd: string; args: string[]; cwd: string } {
-  // 1. 打包后：检测 resources/ai-backend.exe
+  // 1. 打包后：检测 resources/ai-backend/ai-backend.exe
   if (app.isPackaged) {
-    const packagedBackend = path.join(process.resourcesPath, 'ai-backend.exe');
+    const packagedBackend = path.join(process.resourcesPath, 'ai-backend', 'ai-backend.exe');
     if (fs.existsSync(packagedBackend)) {
       log('INFO', `[Main] Using packaged backend: ${packagedBackend}`);
       return { cmd: packagedBackend, args: [], cwd: path.dirname(packagedBackend) };
@@ -140,9 +140,9 @@ function startBackend(): Promise<void> {
     const { cmd, args, cwd } = findPython();
     log('INFO', `[Main] Starting backend: ${cmd} ${args.join(' ')} (cwd=${cwd})`);
 
-    // 确定 CLAUDE_CONFIG_DIR（打包后指向外部 resources 目录）
+    // 确定 CLAUDE_CONFIG_DIR（打包后指向 resources 下的 .claude 目录）
     const claudeConfigDir = app.isPackaged
-      ? path.join(process.resourcesPath, 'backend', '.claude')
+      ? path.join(process.resourcesPath, '.claude')
       : path.join(cwd, 'backend', '.claude');
 
     log('INFO', `[Main] CLAUDE_CONFIG_DIR=${claudeConfigDir}`);
@@ -225,12 +225,12 @@ function getConfigPath(): string {
 
 /** 获取 settings.json 路径（兼容开发环境和打包后环境） */
 function getSettingsPath(): string {
-  // 打包后: resources/backend/.claude/settings.json
+  // 打包后: resources/.claude/settings.json
   // 开发: 项目根/backend/.claude/settings.json
   const projectRoot = app.isPackaged
     ? process.resourcesPath
     : path.join(__dirname, '..');
-  return path.join(projectRoot, 'backend', '.claude', 'settings.json');
+  return path.join(projectRoot, '.claude', 'settings.json');
 }
 
 const defaultConfig = {

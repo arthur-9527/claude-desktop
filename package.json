@@ -29,17 +29,17 @@
         "to": "assets"
       },
       {
-        "from": "backend/dist/ai-backend.exe",
-        "to": "ai-backend.exe"
+        "from": "backend/dist/ai-backend",
+        "to": "ai-backend"
       },
       {
         "from": "backend/.claude",
-        "to": "backend/.claude",
+        "to": ".claude",
         "filter": ["persona.md", "preferences.md", "skills/**/*"]
       },
       {
         "from": "backend/.claude/settings_default.json",
-        "to": "backend/.claude/settings.json"
+        "to": ".claude/settings.json"
       }
     ],
     "linux": {

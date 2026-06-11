@@ -267,13 +267,13 @@ class TaskAgentConfig:
     
     @property
     def effective_cwd(self) -> str:
-        """有效工作目录 - 默认使用 backend/ 目录
+        """有效工作目录 - 使用 CLAUDE_CONFIG_DIR 的父目录
         
         SDK 的 list_sessions / get_session_messages 等函数需要 directory 参数
-        来定位 session 文件所在的 project 子目录。这里固定指向 backend/ 确保
-        与 CLAUDE_CONFIG_DIR 一致。
+        来定位 session 文件所在的 project 子目录。指向 claude_dir 的父目录确保
+        与 CLAUDE_CONFIG_DIR (.claude/) 同级，SDK 能正确找到 sessions/ 目录。
         """
-        return self.cwd or str(Path(__file__).parent)
+        return self.cwd or str(self.claude_dir_path.parent)
     
     # ===== SDK Options 构建 =====
     
