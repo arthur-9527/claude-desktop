@@ -31,6 +31,15 @@
       {
         "from": "backend/dist/ai-backend.exe",
         "to": "ai-backend.exe"
+      },
+      {
+        "from": "backend/.claude",
+        "to": "backend/.claude",
+        "filter": ["persona.md", "preferences.md", "skills/**/*"]
+      },
+      {
+        "from": "backend/.claude/settings_default.json",
+        "to": "backend/.claude/settings.json"
       }
     ],
     "linux": {

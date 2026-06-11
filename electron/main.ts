@@ -96,9 +96,17 @@ function startBackend(): Promise<void> {
     const { cmd, args, cwd } = findPython();
     console.log(`[Main] Starting backend: ${cmd} ${args.join(' ')} (cwd=${cwd})`);
 
+    // 确定 CLAUDE_CONFIG_DIR（打包后指向外部 resources 目录）
+    const claudeConfigDir = app.isPackaged
+      ? path.join(process.resourcesPath, 'backend', '.claude')
+      : path.join(cwd, 'backend', '.claude');
+
     backendProcess = spawn(cmd, args, {
       cwd,
-      env: { ...process.env },
+      env: {
+        ...process.env,
+        CLAUDE_CONFIG_DIR: claudeConfigDir,
+      },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
@@ -164,6 +172,16 @@ function getConfigPath(): string {
     configPath = path.join(app.getPath('userData'), 'config.json');
   }
   return configPath;
+}
+
+/** 获取 settings.json 路径（兼容开发环境和打包后环境） */
+function getSettingsPath(): string {
+  // 打包后: resources/backend/.claude/settings.json
+  // 开发: 项目根/backend/.claude/settings.json
+  const projectRoot = app.isPackaged
+    ? process.resourcesPath
+    : path.join(__dirname, '..');
+  return path.join(projectRoot, 'backend', '.claude', 'settings.json');
 }
 
 const defaultConfig = {
@@ -272,6 +290,19 @@ function updateTrayMenu(): void {
     {
       label: '显示/隐藏 (Alt+L)',
       click: () => toggleWindow()
+    },
+    { type: 'separator' },
+    {
+      label: '📝 编辑配置',
+      click: () => {
+        const settingsPath = getSettingsPath();
+        console.log('[Main] 打开配置文件:', settingsPath);
+        shell.openPath(settingsPath).then((err) => {
+          if (err) {
+            console.error('[Main] 打开配置文件失败:', err);
+          }
+        });
+      }
     },
     { type: 'separator' },
     {

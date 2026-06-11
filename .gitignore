@@ -28,6 +28,7 @@ npm-debug.log*
 # temp files
 temp/
 .claude
+backend/.claude/settings.json
 
 # python
 __pycache__/

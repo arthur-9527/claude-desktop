@@ -76,14 +76,31 @@ class TaskAgentConfig:
         # 自动检测 .claude 目录
         if not self.claude_dir:
             self.claude_dir = self._detect_claude_dir()
+        self._bootstrap_settings()       # 首次运行从模板创建 settings.json
         self._load_from_settings_file()  # 先加载配置文件（包含 env）
         self._load_from_env()            # 环境变量优先级最高
+    
+    def _bootstrap_settings(self) -> None:
+        """如果 settings.json 不存在，从 settings_default.json 复制模板"""
+        settings_path = self.settings_file_path
+        if not settings_path.exists():
+            default_path = settings_path.parent / "settings_default.json"
+            if default_path.exists():
+                import shutil
+                shutil.copy2(default_path, settings_path)
+                logger.info(f"[Config] 从模板创建 settings.json: {default_path}")
     
     def _detect_claude_dir(self) -> str:
         """获取 .claude 目录
         
-        桌面助手固定使用 backend/.claude 作为唯一配置目录。
+        优先级：
+        1. 环境变量 CLAUDE_CONFIG_DIR（打包后由 Electron 注入）
+        2. backend/.claude（开发环境 / PyInstaller 内部回退）
         """
+        env_dir = os.getenv("CLAUDE_CONFIG_DIR")
+        if env_dir:
+            logger.info(f"[Config] 使用环境变量 CLAUDE_CONFIG_DIR: {env_dir}")
+            return env_dir
         backend_claude = Path(__file__).parent / ".claude"
         logger.info(f"[Config] 配置目录: {backend_claude}")
         return str(backend_claude)

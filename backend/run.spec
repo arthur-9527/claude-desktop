@@ -7,8 +7,10 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=[
-        # 包含 .claude 目录（persona.md 等），打包到 backend/.claude
-        ('.claude', 'backend/.claude'),
+        # 单独列出 .claude 中的文件，使用 settings_default.json 作为模板
+        ('.claude/persona.md', 'backend/.claude'),
+        ('.claude/preferences.md', 'backend/.claude'),
+        ('.claude/settings_default.json', 'backend/.claude'),
     ],
     hiddenimports=[
         'backend',
