@@ -305,6 +305,8 @@ class TaskAgentConfig:
         self._inject_session_tools_mcp(mcp_servers, options)
         # 注入 desktop MCP 服务器（桌面控制）
         self._inject_desktop_mcp(mcp_servers, options)
+        # 注入 skill_creator MCP 服务器（元技能：创建新的 skill）
+        self._inject_skill_creator_mcp(mcp_servers, options)
         
         if mcp_servers:
             options["mcp_servers"] = mcp_servers
@@ -468,6 +470,34 @@ class TaskAgentConfig:
         except Exception as e:
             logger.warning(f"[Config] Desktop MCP 注入失败: {e}")
     
+    def _inject_skill_creator_mcp(self, mcp_servers: Dict[str, Any], options: Dict[str, Any]) -> None:
+        """注入 skill_creator MCP 工具（元技能：创建新的 skill）
+        
+        提供 3 个工具让 AI 自主创建和管理 skills：
+        - skill_create: 创建新 skill
+        - skill_validate: 验证 skill 格式
+        - skill_template: 获取模板列表
+        """
+        try:
+            from .skill_creator_tools import create_skill_creator_server
+            creator_server = create_skill_creator_server()
+            if creator_server:
+                mcp_servers["skill_creator"] = creator_server
+                creator_tool_names = [
+                    "mcp__skill_creator__skill_create",
+                    "mcp__skill_creator__skill_validate",
+                    "mcp__skill_creator__skill_template",
+                ]
+                for name in creator_tool_names:
+                    if name not in options["allowed_tools"]:
+                        options["allowed_tools"].append(name)
+                logger.info(
+                    f"[Config] 🛠️ SkillCreator MCP 已注册 3 个工具, "
+                    f"allowed_tools 总数: {len(options['allowed_tools'])}"
+                )
+        except Exception as e:
+            logger.warning(f"[Config] SkillCreator MCP 注入失败: {e}")
+    
     def _build_skills_prompt(self) -> str:
         """构建 skills 系统提示"""
         try:
@@ -486,6 +516,13 @@ class TaskAgentConfig:
             logger.info("[Config] 用户偏好缓存已初始化")
         except Exception as e:
             logger.warning(f"[Config] 用户偏好初始化失败: {e}")
+        
+        try:
+            from .skill_creator_tools import init_skill_creator
+            init_skill_creator(str(self.skills_dir_path))
+            logger.info("[Config] Skill Creator 已初始化")
+        except Exception as e:
+            logger.warning(f"[Config] Skill Creator 初始化失败: {e}")
         
         if self.auth_token:
             os.environ["ANTHROPIC_AUTH_TOKEN"] = self.auth_token

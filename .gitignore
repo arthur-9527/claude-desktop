@@ -27,8 +27,23 @@ npm-debug.log*
 
 # temp files
 temp/
-.claude
+
+# 只保留 settings_default.json / preferences.md / persona.md / skills 目录
+# 其他 .claude 内容全部忽略
+.claude/*
+
+# 排除 backend/.claude/ 中除白名单外的所有内容
+backend/.claude/.claude.json
 backend/.claude/settings.json
+backend/.claude/.last-cleanup
+backend/.claude/projects/
+backend/.claude/backups/
+backend/.claude/logs/
+backend/.claude/plugins/
+backend/.claude/sessions/
+backend/.claude/session-env/
+backend/.claude/shell-snapshots/
+backend/.claude/telemetry/
 
 # python
 __pycache__/

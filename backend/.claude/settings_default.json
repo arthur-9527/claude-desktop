@@ -1,0 +1,18 @@
+{
+  "env": {
+    "ANTHROPIC_AUTH_TOKEN": "sk-dummy",
+    "ANTHROPIC_BASE_URL": "http://121.41.171.73:4000",
+    "ANTHROPIC_MODEL": "deepseek-v4-pro"
+  },
+  "taskAgent": {
+    "enabled": true,
+    "maxTurns": 20,
+    "timeout": 300,
+    "effort": "medium",
+    "permissionMode": "acceptEdits",
+    "allowedTools": ["Skill", "Read", "Write", "Edit", "Bash", "Grep", "Glob", "WebSearch", "WebFetch"],
+    "settingSources": ["project"],
+    "sessionIdleTimeout": 1800,
+    "autoApproveTools": true
+  }
+}
