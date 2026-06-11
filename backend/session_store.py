@@ -460,6 +460,139 @@ class SessionStore:
             logger.error(f"[SessionStore] ❌ get_message_count 失败 | session_id={session_id} | error={e}")
             return 0
 
+    # ===== 内容摘要 CRUD =====
+
+    def get_content_summary(self, session_id: str) -> dict:
+        """获取会话的内容摘要
+
+        Args:
+            session_id: 会话 ID
+
+        Returns:
+            内容摘要字典，包含 summaries 列表和 extracted_count
+        """
+        try:
+            row = self._db.conn.execute(
+                "SELECT content_summary, extracted_count, message_count FROM sessions WHERE session_id = ? AND is_active = 1",
+                (session_id,),
+            ).fetchone()
+            if not row:
+                return {"summaries": [], "extracted_count": 0, "message_count": 0}
+            
+            summary = json.loads(row["content_summary"]) if row["content_summary"] else {}
+            if isinstance(summary, str):
+                summary = json.loads(summary)
+            return {
+                "summaries": summary.get("summaries", []),
+                "extracted_count": row["extracted_count"],
+                "message_count": row["message_count"],
+            }
+        except Exception as e:
+            logger.warning(f"[SessionStore] get_content_summary 失败: {e}")
+            return {"summaries": [], "extracted_count": 0, "message_count": 0}
+
+    def update_content_summary(
+        self,
+        session_id: str,
+        summaries: list,
+        extracted_count: int,
+    ) -> bool:
+        """更新会话的内容摘要
+
+        Args:
+            session_id: 会话 ID
+            summaries: 摘要段落列表，每项包含 range, content, extracted_at
+            extracted_count: 已提取的消息条数
+
+        Returns:
+            是否成功
+        """
+        try:
+            summary_data = json.dumps({
+                "summaries": summaries,
+                "last_extracted_at": time.time(),
+            }, ensure_ascii=False)
+            self._db.conn.execute(
+                """
+                UPDATE sessions
+                SET content_summary = ?,
+                    extracted_count = ?,
+                    last_modified = ?
+                WHERE session_id = ?
+                """,
+                (summary_data, extracted_count, time.time(), session_id),
+            )
+            self._db.conn.commit()
+            logger.info(
+                f"[SessionStore] ✅ update_content_summary | "
+                f"session_id={session_id[:8]}... | "
+                f"blocks={len(summaries)} | "
+                f"extracted={extracted_count}"
+            )
+            return True
+        except Exception as e:
+            logger.error(f"[SessionStore] ❌ update_content_summary 失败: {e}")
+            return False
+
+    def get_need_extraction_sessions(self, block_size: int = 20) -> list:
+        """获取需要提取摘要的会话列表
+
+        条件：message_count - extracted_count >= block_size
+        或：未满 block_size 但有新的未提取消息
+
+        Args:
+            block_size: 每块消息条数
+
+        Returns:
+            需要提取的会话列表 [(session_id, message_count, extracted_count), ...]
+        """
+        try:
+            rows = self._db.conn.execute(
+                """
+                SELECT session_id, message_count, extracted_count
+                FROM sessions
+                WHERE is_active = 1
+                  AND message_count > extracted_count
+                ORDER BY last_modified DESC
+                """,
+            ).fetchall()
+            return [(r["session_id"], r["message_count"], r["extracted_count"]) for r in rows]
+        except Exception as e:
+            logger.warning(f"[SessionStore] get_need_extraction_sessions 失败: {e}")
+            return []
+
+    def get_session_messages_range(
+        self,
+        session_id: str,
+        start_idx: int,
+        end_idx: int,
+    ) -> list:
+        """获取指定索引范围的消息内容
+
+        Args:
+            session_id: 会话 ID
+            start_idx: 起始索引（包含）
+            end_idx: 结束索引（包含）
+
+        Returns:
+            消息内容列表
+        """
+        try:
+            rows = self._db.conn.execute(
+                """
+                SELECT role, content, type, turn_index
+                FROM messages
+                WHERE session_id = ?
+                ORDER BY created_at ASC, id ASC
+                LIMIT ? OFFSET ?
+                """,
+                (session_id, end_idx - start_idx + 1, start_idx),
+            ).fetchall()
+            return [dict(r) for r in rows]
+        except Exception as e:
+            logger.warning(f"[SessionStore] get_session_messages_range 失败: {e}")
+            return []
+
     def delete_context_memory(self, session_id: str) -> bool:
         """删除会话的 context_memory 记录（硬删除）
 

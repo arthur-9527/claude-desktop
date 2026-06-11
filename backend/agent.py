@@ -441,6 +441,9 @@ class TaskAgent:
         self._running = True
         self._cleanup_task = asyncio.create_task(self._cleanup_idle_clients_loop())
         
+        # 启动会话摘要扫描任务（后台扫描需要提取的会话）
+        self._summary_scan_task = asyncio.create_task(self._summary_scan_loop())
+        
         logger.info("[TaskAgent] 启动完成")
     
     async def stop(self) -> None:
@@ -460,6 +463,15 @@ class TaskAgent:
             except asyncio.CancelledError:
                 pass
             self._cleanup_task = None
+        
+        # 取消会话摘要扫描任务
+        if hasattr(self, '_summary_scan_task') and self._summary_scan_task:
+            self._summary_scan_task.cancel()
+            try:
+                await self._summary_scan_task
+            except asyncio.CancelledError:
+                pass
+            self._summary_scan_task = None
         
         # 断开所有客户端连接
         await self._disconnect_all_clients()
@@ -494,6 +506,35 @@ class TaskAgent:
             except Exception as e:
                 logger.error(f"[TaskAgent] 清理循环异常: {e}")
     
+    async def _summary_scan_loop(self) -> None:
+        """会话摘要扫描循环
+
+        定期扫描数据库，检查是否有会话需要提取摘要。
+        仅记录日志，实际的摘要提取由 AI 通过 MCP 工具完成。
+        """
+        try:
+            # 先等 10 秒让系统完全启动
+            await asyncio.sleep(10.0)
+            
+            while self._running:
+                try:
+                    from .session_summarizer import scan_all_sessions
+                    results = scan_all_sessions()
+                    if results:
+                        logger.info(
+                            f"[TaskAgent] 📋 发现 {len(results)} 个会话需要提取摘要, "
+                            f"AI 将在下次对话中处理"
+                        )
+                except Exception as e:
+                    logger.warning(f"[TaskAgent] 会话摘要扫描异常: {e}")
+                
+                # 60 分钟扫描一次
+                await asyncio.sleep(3600.0)
+        except asyncio.CancelledError:
+            logger.info("[TaskAgent] 会话摘要扫描任务已取消")
+        except Exception as e:
+            logger.error(f"[TaskAgent] 会话摘要扫描循环异常: {e}")
+
     async def _cleanup_idle_clients(self) -> int:
         """清理空闲超时的客户端"""
         now = time.time()

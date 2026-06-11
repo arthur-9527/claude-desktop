@@ -41,7 +41,7 @@ DB_PATH = DB_DIR / "sessions.db"
 
 # ===== Schema 版本 =====
 
-CURRENT_SCHEMA_VERSION = 3
+CURRENT_SCHEMA_VERSION = 4
 
 # ===== 迁移定义 =====
 
@@ -158,8 +158,21 @@ MIGRATIONS: List[tuple[int, List[str]]] = [
             ON images(image_id)
         """,
     ]),
+    # 版本 4: sessions 表增加内容摘要字段 + 优化 context_memory 索引
+    (4, [
+        """
+        ALTER TABLE sessions ADD COLUMN content_summary TEXT DEFAULT '{}'
+        """,
+        """
+        ALTER TABLE sessions ADD COLUMN extracted_count INTEGER DEFAULT 0
+        """,
+        # 为 content_summary 添加索引（加速 JSON 搜索）
+        """
+        CREATE INDEX IF NOT EXISTS idx_sessions_extracted
+            ON sessions(extracted_count, message_count)
+        """,
+    ]),
 ]
-
 
 # ===== 连接管理 =====
 

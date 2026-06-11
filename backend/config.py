@@ -301,6 +301,8 @@ class TaskAgentConfig:
         self._inject_context_memory_mcp(mcp_servers, options)
         # 注入 user_prefs MCP 服务器（用户偏好记录）
         self._inject_user_prefs_mcp(mcp_servers, options)
+        # 注入 session_tools MCP 服务器（数据库记忆查询）
+        self._inject_session_tools_mcp(mcp_servers, options)
         # 注入 desktop MCP 服务器（桌面控制）
         self._inject_desktop_mcp(mcp_servers, options)
         
@@ -394,6 +396,40 @@ class TaskAgentConfig:
         except Exception as e:
             logger.warning(f"[Config] UserPrefs MCP 注入失败: {e}")
     
+    def _inject_session_tools_mcp(self, mcp_servers: Dict[str, Any], options: Dict[str, Any]) -> None:
+        """注入 session_tools MCP 工具（数据库记忆查询）
+
+        提供 6 个工具让 AI 自主查询会话记忆数据库：
+        - db_get_current_session: 获取当前会话
+        - db_get_session: 获取指定会话
+        - db_list_sessions: 列出所有会话
+        - db_search_content: 搜索消息内容
+        - db_extract_summary: 提取会话摘要
+        - db_save_summary: 保存摘要
+        """
+        try:
+            from .session_tools import create_session_mcp_server
+            session_server = create_session_mcp_server()
+            if session_server:
+                mcp_servers["session_tools"] = session_server
+                session_tool_names = [
+                    "mcp__session_tools__db_get_current_session",
+                    "mcp__session_tools__db_get_session",
+                    "mcp__session_tools__db_list_sessions",
+                    "mcp__session_tools__db_search_content",
+                    "mcp__session_tools__db_extract_summary",
+                    "mcp__session_tools__db_save_summary",
+                ]
+                for name in session_tool_names:
+                    if name not in options["allowed_tools"]:
+                        options["allowed_tools"].append(name)
+                logger.info(
+                    f"[Config] 🗄️ SessionTools MCP 已注册 6 个工具, "
+                    f"allowed_tools 总数: {len(options['allowed_tools'])}"
+                )
+        except Exception as e:
+            logger.warning(f"[Config] SessionTools MCP 注入失败: {e}")
+
     def _inject_desktop_mcp(self, mcp_servers: Dict[str, Any], options: Dict[str, Any]) -> None:
         """注入 desktop MCP 工具（桌面控制）
         
