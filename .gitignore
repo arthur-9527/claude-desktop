@@ -51,7 +51,6 @@ __pycache__/
 venv/
 
 #data
-data/
 backend/data/
 backend/__pycache__/*
 *.db
