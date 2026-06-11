@@ -85,11 +85,6 @@
       color: #A89EE8;
     }
 
-    .header-close-btn:hover {
-      background: rgba(255, 59, 48, 0.3);
-      color: #FF3B30;
-    }
-
     /* ===== WS 状态指示灯 ===== */
     .ws-indicator {
       display: inline-block;

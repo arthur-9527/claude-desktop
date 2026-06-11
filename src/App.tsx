@@ -3,7 +3,6 @@ import { wsClient } from './ws-client';
 import { marked } from 'marked';
 import { TitleBar } from './components/TitleBar';
 import { MessagesArea } from './components/MessagesArea';
-import { QuickCommands } from './components/QuickCommands';
 import { InputBar } from './components/InputBar';
 import { ProcessZone } from './components/ProcessZone';
 import { SettingsPanel } from './components/SettingsPanel';
@@ -179,7 +178,26 @@ export function App() {
     wsClient.connect();
   }, []);
 
-  // Register WS message handlers
+  // 拦截所有 .md-content a 点击，用系统浏览器打开
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      const target = e.target as HTMLElement;
+      const anchor = target.closest('.md-content a') as HTMLAnchorElement | null;
+      if (anchor && anchor.href) {
+        e.preventDefault();
+        const url = anchor.href;
+        if (window.electronAPI?.openExternal) {
+          window.electronAPI.openExternal(url);
+        } else {
+          window.open(url, '_blank');
+        }
+      }
+    };
+    document.addEventListener('click', handler, true);
+    return () => document.removeEventListener('click', handler, true);
+  }, []);
+
+  // Register WS message handlers (with cleanup for StrictMode double-mount)
   useEffect(() => {
     const handlers: Array<[string, (data: Record<string, unknown>) => void]> = [
       ['log:entry', (data) => {
@@ -313,6 +331,19 @@ export function App() {
     wsClient.on('desktop:keyboard:hotkey', (d) => handleDesktopRequest(d, () => window.electronAPI?.desktopKeyboardHotkey?.({ keys: (d.keys as string[]) ?? [] }) ?? Promise.resolve({ success: false, error: 'electronAPI 不可用' })));
     wsClient.on('desktop:keyboard:press', (d) => handleDesktopRequest(d, () => window.electronAPI?.desktopKeyboardPress?.({ key: (d.key as string) ?? '' }) ?? Promise.resolve({ success: false, error: 'electronAPI 不可用' })));
     wsClient.on('desktop:keyboard:release', (d) => handleDesktopRequest(d, () => window.electronAPI?.desktopKeyboardRelease?.({ key: (d.key as string) ?? '' }) ?? Promise.resolve({ success: false, error: 'electronAPI 不可用' })));
+
+    // Cleanup: remove all handlers to prevent double registration in StrictMode
+    return () => {
+      handlers.forEach(([type, handler]) => wsClient.off(type, handler));
+      const desktopTypes = [
+        'desktop:screenshot', 'desktop:screen:info', 'desktop:mouse:move', 'desktop:mouse:drag',
+        'desktop:mouse:scroll', 'desktop:mouse:leftClick', 'desktop:mouse:rightClick',
+        'desktop:mouse:doubleClick', 'desktop:mouse:pressLeft', 'desktop:mouse:releaseLeft',
+        'desktop:mouse:position', 'desktop:keyboard:type', 'desktop:keyboard:hotkey',
+        'desktop:keyboard:press', 'desktop:keyboard:release',
+      ];
+      desktopTypes.forEach(t => wsClient.off(t));
+    };
   }, []);
 
   // Send message
@@ -396,7 +427,6 @@ export function App() {
         <TitleBar />
         <MessagesArea />
         <ProcessZone />
-        <QuickCommands />
         <InputBar />
         {showSettings && <SettingsPanel />}
         {showHistory && <HistoryPanel />}

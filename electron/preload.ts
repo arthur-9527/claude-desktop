@@ -15,6 +15,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openHtmlPopup: (html: string) => ipcRenderer.invoke('open-html-popup', html),
   closeHtmlPopup: () => ipcRenderer.invoke('close-html-popup'),
 
+  // 用系统浏览器打开外部链接
+  openExternal: (url: string) => ipcRenderer.invoke('open-external', url),
+
   // 图片预览弹窗（独立窗口）
   openImagePopup: (args: { base64: string; format: string; width: number; height: number }) =>
     ipcRenderer.invoke('open-image-popup', args),

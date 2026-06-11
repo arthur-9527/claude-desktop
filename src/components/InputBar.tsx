@@ -1,5 +1,5 @@
 import React, { useState, useRef, useCallback } from 'react';
-import { IconArrowUp, IconPaperclip, IconPhoto } from '@tabler/icons-react';
+import { IconArrowUp, IconPhoto } from '@tabler/icons-react';
 import { useApp, generateImageId, compressImage, generateThumbnail } from '../App';
 import type { ImageAttachment } from '../App';
 
@@ -11,24 +11,22 @@ export function InputBar() {
 
   const [text, setText] = useState('');
   const [uploadedImages, setUploadedImages] = useState<ImageAttachment[]>([]);
-  const [uploadedFiles, setUploadedFiles] = useState<File[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const handleSend = useCallback(async () => {
     if (isProcessing) return;
-    if (!text.trim() && uploadedImages.length === 0 && uploadedFiles.length === 0) return;
+    if (!text.trim() && uploadedImages.length === 0) return;
     setIsProcessing(true);
-    await sendMessage(text.trim(), uploadedImages, uploadedFiles);
+    await sendMessage(text.trim(), uploadedImages, []);
     setText('');
     setUploadedImages([]);
-    setUploadedFiles([]);
     setIsProcessing(false);
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
     }
-  }, [text, uploadedImages, uploadedFiles, isProcessing, sendMessage]);
+  }, [text, uploadedImages, isProcessing, sendMessage]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -64,10 +62,8 @@ export function InputBar() {
             format: compressed.format,
           }]);
         } catch {
-          setUploadedFiles(prev => [...prev, file]);
+          // ignore invalid images
         }
-      } else {
-        setUploadedFiles(prev => [...prev, file]);
       }
     }
   }, []);
@@ -76,27 +72,16 @@ export function InputBar() {
     setUploadedImages(prev => prev.filter((_, i) => i !== index));
   }, []);
 
-  const removeFile = useCallback((index: number) => {
-    setUploadedFiles(prev => prev.filter((_, i) => i !== index));
-  }, []);
-
   return (
     <div className="input-area">
       {/* Upload previews */}
-      {(uploadedImages.length > 0 || uploadedFiles.length > 0) && (
+      {uploadedImages.length > 0 && (
         <div className="upload-files">
           {uploadedImages.map((img, i) => (
             <div key={i} className="upload-file upload-image-preview">
               <span className="upload-thumb" style={{ backgroundImage: `url(data:image/${img.format};base64,${img.thumbnail})` }} />
               <span className="upload-image-size">{`${img.width}×${img.height}`}</span>
               <span className="remove-file" onClick={() => removeImage(i)}>✕</span>
-            </div>
-          ))}
-          {uploadedFiles.map((file, i) => (
-            <div key={i} className="upload-file">
-              <span>📎</span>
-              <span>{file.name}</span>
-              <span className="remove-file" onClick={() => removeFile(i)}>✕</span>
             </div>
           ))}
         </div>
@@ -114,10 +99,7 @@ export function InputBar() {
           onKeyDown={handleKeyDown}
         />
         <div className="input-actions">
-          <button className="input-btn" title="上传文件" onClick={() => fileInputRef.current?.click()}>
-            <IconPaperclip size={15} stroke={1.5} />
-          </button>
-          <button className="input-btn" title="截图" onClick={() => {}}>
+          <button className="input-btn" title="上传图片" onClick={() => fileInputRef.current?.click()}>
             <IconPhoto size={15} stroke={1.5} />
           </button>
           <button className="input-btn send" title="发送" onClick={handleSend} disabled={isProcessing}>
@@ -148,6 +130,7 @@ export function InputBar() {
         ref={fileInputRef}
         type="file"
         id="file-input"
+        accept="image/*"
         multiple
         style={{ display: 'none' }}
         onChange={handleFileSelect}

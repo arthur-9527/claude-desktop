@@ -597,6 +597,10 @@ function setupIpcHandlers(): void {
     closeImagePopup();
   });
 
+  ipcMain.handle('open-external', (_event, url: string) => {
+    return shell.openExternal(url);
+  });
+
   ipcMain.handle('toggle-always-on-top', () => {
     const newConfig = loadConfig();
     newConfig.alwaysOnTop = !newConfig.alwaysOnTop;
