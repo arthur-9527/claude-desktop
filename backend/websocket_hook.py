@@ -136,7 +136,7 @@ class WebSocketHook(AgentHook):
             level="debug",
             message=f"Thinking: {thinking[:100]}...",
             source="agent",
-            extra={"task_id": self._current_task_id},
+            extra={"task_id": self._current_task_id, "event_type": "thinking"},
         )
 
     async def on_text(self, text: str) -> None:
@@ -146,7 +146,7 @@ class WebSocketHook(AgentHook):
             level="info",
             message=f"Output: {text[:200]}",
             source="agent",
-            extra={"task_id": self._current_task_id},
+            extra={"task_id": self._current_task_id, "event_type": "text"},
         )
 
     # ===== 工具调用审批 =====
@@ -175,6 +175,17 @@ class WebSocketHook(AgentHook):
             logger.info(
                 f"[WebSocketHook] 自动批准工具调用: {tool_name}, "
                 f"tool_id={tool_id[:8]}..."
+            )
+            # 推送工具使用进度日志，让前端显示工具调用状态
+            await self._ws_manager.broadcast_log_entry(
+                level="info",
+                message=f"Tool: {tool_name}",
+                source="agent",
+                extra={
+                    "task_id": self._current_task_id,
+                    "event_type": "tool_use",
+                    "tool_name": tool_name,
+                },
             )
             return True
 
@@ -244,6 +255,7 @@ class WebSocketHook(AgentHook):
             source="agent",
             extra={
                 "task_id": self._current_task_id,
+                "event_type": "tool_result",
                 "tool_name": tool_name,
                 "tool_id": tool_id,
             },
