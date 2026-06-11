@@ -4,6 +4,50 @@ import * as fs from 'fs';
 import { spawn, ChildProcess } from 'child_process';
 import http from 'http';
 
+// ===== 日志系统 =====
+let logStream: fs.WriteStream | null = null;
+
+function getLogDir(): string {
+  // 使用 userData 目录存储日志（可写入的持久化目录）
+  const logDir = path.join(app.getPath('userData'), 'logs');
+  if (!fs.existsSync(logDir)) {
+    fs.mkdirSync(logDir, { recursive: true });
+  }
+  return logDir;
+}
+
+function log(level: string, message: string, ...args: any[]): void {
+  const ts = new Date().toISOString();
+  const line = `[${ts}] [${level}] ${message}${args.length > 0 ? ' ' + args.map(a => typeof a === 'object' ? JSON.stringify(a) : String(a)).join(' ') : ''}`;
+  
+  // 控制台输出
+  if (level === 'ERROR') {
+    console.error(line);
+  } else {
+    console.log(line);
+  }
+  
+  // 文件输出
+  if (logStream) {
+    logStream.write(line + '\n');
+  }
+}
+
+function initLogging(): void {
+  const logDir = getLogDir();
+  const logFile = path.join(logDir, 'electron.log');
+  logStream = fs.createWriteStream(logFile, { flags: 'a', encoding: 'utf-8' });
+  
+  log('INFO', '========== Electron 启动 ==========');
+  log('INFO', `日志目录: ${logDir}`);
+  log('INFO', `日志文件: ${logFile}`);
+  log('INFO', `isPackaged: ${app.isPackaged}`);
+  log('INFO', `resourcesPath: ${process.resourcesPath}`);
+  log('INFO', `userData: ${app.getPath('userData')}`);
+  log('INFO', `cwd: ${process.cwd()}`);
+  log('INFO', `process.argv: ${JSON.stringify(process.argv)}`);
+}
+
 // nut-js 桌面控制
 const nutjs = require('@nut-tree-fork/nut-js');
 
@@ -32,10 +76,10 @@ function findPython(): { cmd: string; args: string[]; cwd: string } {
   if (app.isPackaged) {
     const packagedBackend = path.join(process.resourcesPath, 'ai-backend.exe');
     if (fs.existsSync(packagedBackend)) {
-      console.log(`[Main] Using packaged backend: ${packagedBackend}`);
+      log('INFO', `[Main] Using packaged backend: ${packagedBackend}`);
       return { cmd: packagedBackend, args: [], cwd: path.dirname(packagedBackend) };
     }
-    console.warn(`[Main] Packaged backend not found at: ${packagedBackend}`);
+    log('WARN', `[Main] Packaged backend not found at: ${packagedBackend}`);
   }
 
   const projectDir = path.join(__dirname, '..');  // D:\claude-desktop
@@ -46,28 +90,28 @@ function findPython(): { cmd: string; args: string[]; cwd: string } {
   // 2. venv - .venv (Windows)
   const venvPythonWin1 = path.join(backendDir, '.venv', 'Scripts', 'python.exe');
   if (process.platform === 'win32' && fs.existsSync(venvPythonWin1)) {
-    console.log(`[Main] Using venv python: ${venvPythonWin1}`);
+    log('INFO', `[Main] Using venv python: ${venvPythonWin1}`);
     return { cmd: venvPythonWin1, args: moduleArgs, cwd: projectDir };
   }
 
   // 2. venv - venv (Windows)
   const venvPythonWin2 = path.join(backendDir, 'venv', 'Scripts', 'python.exe');
   if (process.platform === 'win32' && fs.existsSync(venvPythonWin2)) {
-    console.log(`[Main] Using venv python: ${venvPythonWin2}`);
+    log('INFO', `[Main] Using venv python: ${venvPythonWin2}`);
     return { cmd: venvPythonWin2, args: moduleArgs, cwd: projectDir };
   }
 
   // 3. venv - .venv (Unix)
   const venvPythonUnix1 = path.join(backendDir, '.venv', 'bin', 'python');
   if (fs.existsSync(venvPythonUnix1)) {
-    console.log(`[Main] Using venv python: ${venvPythonUnix1}`);
+    log('INFO', `[Main] Using venv python: ${venvPythonUnix1}`);
     return { cmd: venvPythonUnix1, args: moduleArgs, cwd: projectDir };
   }
 
   // 4. venv - venv (Unix)
   const venvPythonUnix2 = path.join(backendDir, 'venv', 'bin', 'python');
   if (fs.existsSync(venvPythonUnix2)) {
-    console.log(`[Main] Using venv python: ${venvPythonUnix2}`);
+    log('INFO', `[Main] Using venv python: ${venvPythonUnix2}`);
     return { cmd: venvPythonUnix2, args: moduleArgs, cwd: projectDir };
   }
 
@@ -77,11 +121,11 @@ function findPython(): { cmd: string; args: string[]; cwd: string } {
     const condaPythonWin = path.join(condaPrefix, 'python.exe');
     const condaPythonUnix = path.join(condaPrefix, 'bin', 'python');
     if (process.platform === 'win32' && fs.existsSync(condaPythonWin)) {
-      console.log(`[Main] Using conda python: ${condaPythonWin}`);
+      log('INFO', `[Main] Using conda python: ${condaPythonWin}`);
       return { cmd: condaPythonWin, args: moduleArgs, cwd: projectDir };
     }
     if (fs.existsSync(condaPythonUnix)) {
-      console.log(`[Main] Using conda python: ${condaPythonUnix}`);
+      log('INFO', `[Main] Using conda python: ${condaPythonUnix}`);
       return { cmd: condaPythonUnix, args: moduleArgs, cwd: projectDir };
     }
   }
@@ -94,12 +138,15 @@ function findPython(): { cmd: string; args: string[]; cwd: string } {
 function startBackend(): Promise<void> {
   return new Promise((resolve, reject) => {
     const { cmd, args, cwd } = findPython();
-    console.log(`[Main] Starting backend: ${cmd} ${args.join(' ')} (cwd=${cwd})`);
+    log('INFO', `[Main] Starting backend: ${cmd} ${args.join(' ')} (cwd=${cwd})`);
 
     // 确定 CLAUDE_CONFIG_DIR（打包后指向外部 resources 目录）
     const claudeConfigDir = app.isPackaged
       ? path.join(process.resourcesPath, 'backend', '.claude')
       : path.join(cwd, 'backend', '.claude');
+
+    log('INFO', `[Main] CLAUDE_CONFIG_DIR=${claudeConfigDir}`);
+    log('INFO', `[Main] CLAUDE_CONFIG_DIR exists: ${fs.existsSync(claudeConfigDir)}`);
 
     backendProcess = spawn(cmd, args, {
       cwd,
@@ -111,17 +158,19 @@ function startBackend(): Promise<void> {
     });
 
     backendProcess.stdout?.on('data', (data) => {
-      console.log(`[Backend] ${data.toString().trim()}`);
+      const text = data.toString().trim();
+      log('INFO', `[Backend] ${text}`);
     });
     backendProcess.stderr?.on('data', (data) => {
-      console.error(`[Backend ERR] ${data.toString().trim()}`);
+      const text = data.toString().trim();
+      log('ERROR', `[Backend ERR] ${text}`);
     });
     backendProcess.on('error', (err) => {
-      console.error(`[Main] Failed to start backend: ${err}`);
+      log('ERROR', `[Main] Failed to start backend: ${err}`);
       reject(err);
     });
     backendProcess.on('exit', (code) => {
-      console.log(`[Main] Backend exited with code ${code}`);
+      log('INFO', `[Main] Backend exited with code ${code}`);
       backendProcess = null;
     });
 
@@ -132,7 +181,7 @@ function startBackend(): Promise<void> {
       http.get(BACKEND_HEALTH_URL, (res) => {
         if (res.statusCode === 200) {
           clearInterval(poll);
-          console.log(`[Main] Backend ready in ${Date.now() - start}ms`);
+          log('INFO', `[Main] Backend ready in ${Date.now() - start}ms`);
           resolve();
         }
       }).on('error', () => {
@@ -147,7 +196,7 @@ function startBackend(): Promise<void> {
 
 function stopBackend(): void {
   if (backendProcess && !backendProcess.killed) {
-    console.log('[Main] Stopping backend...');
+    log('INFO', '[Main] Stopping backend...');
     try {
       if (process.platform === 'win32') {
         // Windows: 使用 taskkill 强制杀死进程树（解决子进程残留问题）
@@ -159,7 +208,7 @@ function stopBackend(): void {
         backendProcess.kill('SIGTERM');
       }
     } catch (e) {
-      console.error('[Main] Failed to kill backend:', e);
+      log('ERROR', `[Main] Failed to kill backend: ${e}`);
     }
     backendProcess = null;
   }
@@ -812,6 +861,9 @@ function setupIpcHandlers(): void {
 // ===== 启动 =====
 
 app.whenReady().then(async () => {
+  // 初始化日志系统
+  initLogging();
+  
   setupIpcHandlers();
 
   const config = loadConfig();
@@ -823,7 +875,7 @@ app.whenReady().then(async () => {
   try {
     await startBackend();
   } catch (e) {
-    console.error('[Main] Backend failed to start, continuing without it:', e);
+    log('ERROR', `[Main] Backend failed to start, continuing without it: ${e}`);
   }
 
   createWindow();

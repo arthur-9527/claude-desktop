@@ -99,10 +99,31 @@ class TaskAgentConfig:
         """
         env_dir = os.getenv("CLAUDE_CONFIG_DIR")
         if env_dir:
+            env_path = Path(env_dir)
             logger.info(f"[Config] 使用环境变量 CLAUDE_CONFIG_DIR: {env_dir}")
+            logger.info(f"[Config]   - 路径是否存在: {env_path.exists()}")
+            logger.info(f"[Config]   - 是否为目录: {env_path.is_dir() if env_path.exists() else 'N/A'}")
+            # 列出目录内容
+            if env_path.exists() and env_path.is_dir():
+                try:
+                    items = list(env_path.iterdir())
+                    logger.info(f"[Config]   - 目录内容({len(items)}项): {[i.name for i in items[:20]]}")
+                except Exception as e:
+                    logger.error(f"[Config]   - 无法列出目录: {e}")
             return env_dir
+        
+        # 回退到 backend/.claude
         backend_claude = Path(__file__).parent / ".claude"
-        logger.info(f"[Config] 配置目录: {backend_claude}")
+        abs_path = backend_claude.absolute()
+        logger.info(f"[Config] 配置目录（回退）: {abs_path}")
+        logger.info(f"[Config]   - 路径是否存在: {abs_path.exists()}")
+        logger.info(f"[Config]   - __file__: {__file__}")
+        if abs_path.exists() and abs_path.is_dir():
+            try:
+                items = list(abs_path.iterdir())
+                logger.info(f"[Config]   - 目录内容({len(items)}项): {[i.name for i in items[:20]]}")
+            except Exception as e:
+                logger.error(f"[Config]   - 无法列出目录: {e}")
         return str(backend_claude)
     
     def _load_from_env(self) -> None:

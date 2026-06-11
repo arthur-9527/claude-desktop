@@ -18,6 +18,7 @@ import signal
 import sys
 import logging
 import json
+from pathlib import Path
 
 from loguru import logger
 
@@ -25,6 +26,56 @@ from .server import BackendServer, create_server
 from .ws_manager import get_ws_manager
 from .db import init_db, close_db
 from .session_store import get_session_store
+
+
+def setup_backend_logging():
+    """配置后端日志系统
+    
+    日志输出到 {CLAUDE_CONFIG_DIR}/logs/backend.log
+    同时保留控制台输出。
+    """
+    # 确定配置目录
+    claude_config_dir = os.getenv("CLAUDE_CONFIG_DIR", "")
+    if not claude_config_dir:
+        # 开发环境回退
+        claude_config_dir = str(Path(__file__).parent / ".claude")
+    
+    logs_dir = Path(claude_config_dir) / "logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    
+    log_file = logs_dir / "backend.log"
+    
+    # 移除默认的 stderr handler（loguru 默认有一个）
+    logger.remove()
+    
+    # 添加控制台输出（带颜色）
+    logger.add(
+        sys.stderr,
+        format="<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | <level>{level: <8}</level> | <level>{message}</level>",
+        level="DEBUG",
+        colorize=True,
+    )
+    
+    # 添加文件输出（完整详细日志，包含文件名和行号）
+    logger.add(
+        str(log_file),
+        format="{time:YYYY-MM-DD HH:mm:ss.SSS} | {level: <8} | {name}:{function}:{line} | {message}",
+        level="DEBUG",
+        rotation="10 MB",      # 10MB 自动轮转
+        retention="7 days",    # 保留 7 天
+        encoding="utf-8",
+        enqueue=True,          # 异步写入，不阻塞
+    )
+    
+    logger.info(f"[Logging] ========== 后端启动 ==========")
+    logger.info(f"[Logging] CLAUDE_CONFIG_DIR = {claude_config_dir}")
+    logger.info(f"[Logging] 日志文件: {log_file}")
+    logger.info(f"[Logging] 日志文件是否存在: {log_file.exists()}")
+    logger.info(f"[Logging] Python 版本: {sys.version}")
+    logger.info(f"[Logging] 工作目录: {os.getcwd()}")
+    logger.info(f"[Logging] sys.path[0]: {sys.path[0]}")
+    
+    return str(log_file)
 
 
 class BackendApp:
@@ -663,6 +714,9 @@ def _setup_windows_event_loop_fix():
 
 async def main():
     """主函数"""
+    # 🔧 最先初始化日志系统（在加载 config 之前）
+    setup_backend_logging()
+    
     from .config import get_config
 
     port = int(os.getenv("BACKEND_PORT", "8765"))
