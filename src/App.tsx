@@ -356,6 +356,8 @@ export function App() {
         }
       }],
       ['session:messages', (data) => {
+        const session_id = data.session_id as string;
+        if (session_id) setCurrentSessionId(session_id);
         const msgs = (data.messages as Array<Record<string, unknown>>) || [];
         if (msgs.length === 0) { setProcessText('该会话无消息记录'); return; }
         const newMsgs: Message[] = [];

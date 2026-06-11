@@ -55,14 +55,6 @@ from .config import (
     set_config,
 )
 
-# 会话管理
-from .session_manager import (
-    SessionManager,
-    get_session_manager,
-    start_session_manager,
-    stop_session_manager,
-)
-
 # 钩子
 from .hooks import (
     AgentHook,
@@ -93,11 +85,6 @@ __all__ = [
     "get_config",
     "reload_config",
     "set_config",
-    # Session Manager
-    "SessionManager",
-    "get_session_manager",
-    "start_session_manager",
-    "stop_session_manager",
     # Hooks
     "AgentHook",
     "LoggingHook",

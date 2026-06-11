@@ -35,11 +35,9 @@ from .models import (
     TaskResult,
     TaskStatus,
     SessionStatus,
-    SessionState,
     generate_task_id,
 )
 from .config import get_config, TaskAgentConfig
-from .session_manager import SessionManager, get_session_manager
 from .hooks import AgentHook, HookManager, LoggingHook
 from .skill_tools import init_skills, build_skills_system_prompt
 from .session_store import SessionStore, get_session_store
@@ -47,7 +45,7 @@ from .session_store import SessionStore, get_session_store
 
 class SessionClient:
     """会话 Client 包装器
-    
+     
     封装一个 ClaudeSDKClient 实例，管理其生命周期和连接状态。
     每个 session_id 对应一个 SessionClient。
     """
@@ -57,18 +55,19 @@ class SessionClient:
         session_id: str,
         options_dict: Dict[str, Any],
         hooks: "HookManager",
-        session_manager: "SessionManager",
         task_agent: "TaskAgent",
     ):
         self.session_id = session_id
         self.options_dict = options_dict
         self._hooks = hooks
-        self._session_manager = session_manager
         self._agent = task_agent
         
         self._client = None  # ClaudeSDKClient 实例
         self._connected = False
         self._idle = True  # 是否空闲
+        self._status: SessionStatus = SessionStatus.IDLE
+        self._current_task_id: Optional[str] = None
+        self._status_event: asyncio.Event = asyncio.Event()
         self._last_used = time.time()
         self._lock = asyncio.Lock()  # 防止并发调用
         self._sdk_session_id: Optional[str] = None  # SDK 返回的真实 UUID（首次后捕获）
@@ -84,6 +83,51 @@ class SessionClient:
     @property
     def last_used(self) -> float:
         return self._last_used
+    
+    @property
+    def status(self) -> SessionStatus:
+        return self._status
+    
+    @property
+    def is_running(self) -> bool:
+        return self._status == SessionStatus.RUNNING
+    
+    @property
+    def current_task_id(self) -> Optional[str]:
+        return self._current_task_id
+    
+    async def set_running(self, task_id: str) -> None:
+        """设置会话为运行中"""
+        async with self._lock:
+            old_status = self._status
+            self._status = SessionStatus.RUNNING
+            self._current_task_id = task_id
+            self._last_used = time.time()
+            logger.debug(f"[SessionClient] 运行中: {old_status.value} → RUNNING, task_id={task_id[:8]}...")
+    
+    async def set_idle(self) -> None:
+        """设置会话为空闲"""
+        async with self._lock:
+            self._status = SessionStatus.IDLE
+            self._current_task_id = None
+            self._last_used = time.time()
+            self._status_event.set()
+            self._status_event = asyncio.Event()
+            logger.debug(f"[SessionClient] 空闲: RUNNING → IDLE")
+    
+    async def wait_for_idle(self, timeout: float) -> bool:
+        """等待会话变为空闲
+        
+        Returns:
+            是否成功变为空闲（False 表示超时）
+        """
+        if self._status == SessionStatus.IDLE:
+            return True
+        try:
+            await asyncio.wait_for(self._status_event.wait(), timeout=timeout)
+            return self._status == SessionStatus.IDLE
+        except asyncio.TimeoutError:
+            return False
     
     async def connect(self) -> None:
         """建立与 Claude 的连接"""
@@ -339,16 +383,13 @@ class TaskAgent:
     def __init__(
         self,
         config: Optional[TaskAgentConfig] = None,
-        session_manager: Optional[SessionManager] = None,
     ):
         """初始化
         
         Args:
             config: 配置对象（默认使用全局配置）
-            session_manager: 会话管理器（默认使用全局实例）
         """
         self._config = config or get_config()
-        self._session_manager = session_manager or get_session_manager()
         
         # 钩子管理器
         self._hooks = HookManager()
@@ -356,7 +397,7 @@ class TaskAgent:
         # SessionClient 映射（session_id -> SessionClient）
         self._session_clients: Dict[str, SessionClient] = {}
         self._clients_lock = asyncio.Lock()
-
+        
         # SDK UUID → 自定义 key 的反向映射（用于 delete 时 ID 解析）
         self._sdk_sid_to_custom_key: Dict[str, str] = {}
         
@@ -393,9 +434,6 @@ class TaskAgent:
         skills_dir = str(self._config.skills_dir_path.absolute())
         init_skills(skills_dir)
         
-        # 启动会话管理器
-        await self._session_manager.start()
-        
         # 添加默认日志钩子
         self._hooks.add_hook(LoggingHook())
         
@@ -431,9 +469,6 @@ class TaskAgent:
             if not future.done():
                 future.set_exception(RuntimeError("Agent 已停止"))
         self._task_futures.clear()
-        
-        # 停止会话管理器
-        await self._session_manager.stop()
         
         logger.info("[TaskAgent] 已停止")
     
@@ -555,7 +590,6 @@ class TaskAgent:
                 session_id=session_id,
                 options_dict=options_dict,
                 hooks=self._hooks,
-                session_manager=self._session_manager,
                 task_agent=self,
             )
             
@@ -743,47 +777,35 @@ class TaskAgent:
         # 从 metadata 提取图片数据
         images = metadata.pop("images", [])
         
-        # Step 1: 获取或创建会话
-        session = await self._session_manager.get_or_create(session_id, metadata)
+        # Step 1: 获取或创建 SessionClient
+        client = await self.get_or_create_client(session_id, model_override=model_override)
         
-        # Step 2: 检查会话状态
-        if not continue_session:
-            # 新会话，等待之前的任务完成
-            if session.status == SessionStatus.RUNNING:
-                idle = await self._session_manager.wait_for_idle(
-                    session_id, timeout=self._config.timeout
+        # Step 2: 检查并等待会话空闲
+        if not continue_session and client.is_running:
+            idle = await client.wait_for_idle(timeout=self._config.timeout)
+            if not idle:
+                error_result = TaskResult.error_result(
+                    task_id=task_id,
+                    error="等待会话空闲超时",
                 )
-                if not idle:
-                    error_result = TaskResult.error_result(
-                        task_id=task_id,
-                        error="等待会话空闲超时",
-                    )
-                    if not future.done():
-                        future.set_result(error_result)
-                    return
+                if not future.done():
+                    future.set_result(error_result)
+                return
         
         # Step 3: 设置会话为运行中
-        await self._session_manager.set_running(session_id, task_id)
+        await client.set_running(task_id)
         
         # 钩子：任务开始
         await self._hooks.on_task_start(task_id, prompt)
         
         try:
-            # Step 4: 获取或创建 SessionClient（持久连接，支持模型覆盖）
-            client = await self.get_or_create_client(session_id, model_override=model_override)
-            
-            # Step 5: 执行（传入图片数据给 SDK）
+            # Step 4: 执行（传入图片数据给 SDK）
             result = await client.execute(
                 task_id=task_id,
                 prompt=prompt,
                 metadata=metadata,
                 images=images,
             )
-            
-            # 保存消息到会话历史
-            await self._session_manager.add_message(session_id, "user", prompt)
-            if result.success:
-                await self._session_manager.add_message(session_id, "assistant", result.content)
             
             # 同步到数据库（持久化）
             self._sync_to_db(client, prompt, result, images=images)
@@ -809,8 +831,8 @@ class TaskAgent:
                 future.set_result(error_result)
             
         finally:
-            # Step 6: 设置会话为空闲
-            await self._session_manager.set_idle(session_id)
+            # Step 5: 设置会话为空闲
+            await client.set_idle()
     
     def _sync_to_db(
         self,
@@ -1041,24 +1063,6 @@ class TaskAgent:
         except Exception as e:
             logger.warning(f"[TaskAgent] 保存 context_memory 失败: {e}")
 
-    # ===== 会话状态查询 =====
-    
-    async def get_session_status(self, session_id: str) -> SessionStatus:
-        """获取会话状态"""
-        return await self._session_manager.get_status(session_id)
-    
-    async def is_session_idle(self, session_id: str) -> bool:
-        """检查会话是否空闲"""
-        return await self._session_manager.is_idle(session_id)
-    
-    async def wait_for_session_idle(
-        self,
-        session_id: str,
-        timeout: Optional[float] = None,
-    ) -> bool:
-        """等待会话变为空闲"""
-        return await self._session_manager.wait_for_idle(session_id, timeout)
-    
     # ===== Sessions 管理 API =====
     
     async def list_sessions(
@@ -1104,9 +1108,9 @@ class TaskAgent:
             ]
         except Exception as e:
             logger.warning(f"[TaskAgent] list_sessions 失败: {e}")
-            # 回退到本地 session_manager
-            stats = await self._session_manager.get_stats()
-            return stats.get("sessions", [])
+            # 回退到 DB 缓存
+            store = get_session_store()
+            return store.list_sessions(limit=limit or 50, offset=offset)
     
     async def get_session_messages(
         self,
@@ -1123,27 +1127,11 @@ class TaskAgent:
             消息列表
         """
         try:
-            from claude_agent_sdk import get_session_messages
-            
-            cwd = directory or self._config.effective_cwd
-            messages = get_session_messages(
-                session_id=session_id,
-                directory=cwd,
-            )
-            
-            return [
-                {
-                    "uuid": m.uuid,
-                    "session_id": m.session_id,
-                    "type": m.type,
-                    "message": m.message,
-                }
-                for m in messages
-            ]
+            store = get_session_store()
+            return store.get_messages(session_id)
         except Exception as e:
             logger.warning(f"[TaskAgent] get_session_messages 失败: {e}")
-            # 回退到本地 history
-            return await self._session_manager.get_history(session_id)
+            return []
     
     async def get_session_info(
         self,
@@ -1224,14 +1212,14 @@ class TaskAgent:
                 f"session_id={session_id}"
             )
             
-            # 删除本地会话
+            # 断开 SessionClient 连接
             logger.info(
-                f"[TaskAgent] 🗑️ delete_session 步骤2: 内存删除 | "
+                f"[TaskAgent] 🗑️ delete_session 步骤2: 断开客户端 | "
                 f"session_id={session_id}"
             )
-            await self._session_manager.delete(session_id)
+            # SessionClient 已在 _disconnect_and_get_sdk_sid 中断开
             logger.info(
-                f"[TaskAgent] ✅ delete_session 内存删除完成 | "
+                f"[TaskAgent] ✅ delete_session 内存清理完成 | "
                 f"session_id={session_id}"
             )
             
@@ -1253,7 +1241,9 @@ class TaskAgent:
                 f"[TaskAgent] ❌ delete_session 失败 | "
                 f"session_id={session_id} | error={e}"
             )
-            return await self._session_manager.delete(session_id)
+            # 仍然尝试清理 DB
+            self._delete_from_db(session_id)
+            return False
     
     async def _disconnect_and_get_sdk_sid(self, session_id: str) -> Optional[str]:
         """断开 SessionClient 并获取 SDK UUID
@@ -1614,7 +1604,6 @@ class TaskAgent:
                 "idle_timeout": self._idle_client_timeout,
             },
             "pending_futures": len(self._task_futures),
-            "session_manager": await self._session_manager.get_stats(),
         }
 
 
