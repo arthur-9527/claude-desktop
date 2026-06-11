@@ -43,7 +43,13 @@ function MessageBubble({ msg }: { msg: Message }) {
   return (
     <div className={`message ${msg.role}`}>
       <div className="message-avatar">
-        <IconSparkles size={12} stroke={1.5} color="#A89EE8" />
+        {msg.role === 'assistant' ? (
+          <svg width="18" height="18" viewBox="0 0 256 256" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <polygon points="148,32 88,140 124,140 108,224 176,108 136,108" fill="#A89EE8"/>
+          </svg>
+        ) : (
+          <IconSparkles size={12} stroke={1.5} color="#A89EE8" />
+        )}
       </div>
       <div className="message-content">
         {msg.images && msg.images.length > 0 && (
