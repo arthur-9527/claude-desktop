@@ -379,6 +379,15 @@ function updateTrayMenu(): void {
     },
     { type: 'separator' },
     {
+      label: '🔄 重启',
+      click: () => {
+        app.relaunch();
+        (app as any).isQuitting = true;
+        app.quit();
+      }
+    },
+    { type: 'separator' },
+    {
       label: '退出',
       click: () => {
         (app as any).isQuitting = true;
