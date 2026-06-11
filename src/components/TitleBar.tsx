@@ -18,7 +18,12 @@ export function TitleBar() {
     <div className="header">
       <div className="header-title">
         <span className="logo">
-          <IconSparkles size={16} stroke={1.5} color="#A89EE8" />
+          <svg width="26" height="26" viewBox="0 0 26 26" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect width="26" height="26" rx="8" fill="#26215C"/>
+            <svg x="6.5" y="6.5" width="13" height="13" viewBox="0 0 256 256" fill="none">
+              <polygon points="148,32 88,140 124,140 108,224 176,108 136,108" fill="#A89EE8"/>
+            </svg>
+          </svg>
         </span>
         <span>AI 助手</span>
         <span className={`ws-indicator ${wsStatus}`} title={wsLabel[wsStatus] || ''} />

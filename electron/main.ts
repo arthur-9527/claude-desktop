@@ -275,7 +275,7 @@ function createWindow(): void {
   const config = loadConfig();
 
   // 窗口任务栏图标
-  const appIconPath = path.join(__dirname, '..', 'assets', 'icons', 'icon.png');
+  const appIconPath = path.join(__dirname, '..', 'assets', 'icons', 'icon.ico');
 
   mainWindow = new BrowserWindow({
     width: sidebarWidth,
@@ -317,10 +317,10 @@ function createWindow(): void {
 }
 
 function createTray(): void {
-  // 加载托栏图标 PNG 文件
+  // 加载托盘图标 ICO 文件
   const trayIconPath = app.isPackaged
-    ? path.join(process.resourcesPath, 'assets', 'icons', 'tray-icon.png')
-    : path.join(__dirname, '..', 'assets', 'icons', 'tray-icon.png');
+    ? path.join(process.resourcesPath, 'assets', 'icons', 'tray-icon.ico')
+    : path.join(__dirname, '..', 'assets', 'icons', 'tray-icon.ico');
   const icon = nativeImage.createFromPath(trayIconPath);
   if (icon.isEmpty()) {
     console.warn('[Main] Tray icon not found at:', trayIconPath);

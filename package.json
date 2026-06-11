@@ -13,7 +13,7 @@
   "build": {
     "appId": "com.ai.sidebar-assistant",
     "productName": "AI 侧边栏助手",
-    "icon": "assets/icons/icon.png",
+    "icon": "assets/icons/icon.ico",
     "directories": {
       "output": "release"
     },
@@ -51,13 +51,13 @@
         "AppImage",
         "deb"
       ],
-      "icon": "assets/icons/icon.png"
+      "icon": "assets/icons/icon.ico"
     },
     "win": {
       "target": [
         "portable"
       ],
-      "icon": "assets/icons/icon.png"
+      "icon": "assets/icons/icon.ico"
     }
   },
   "devDependencies": {
