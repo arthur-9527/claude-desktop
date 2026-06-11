@@ -40,3 +40,9 @@ backend/data/
 backend/__pycache__/*
 *.db
 *.db-*
+
+# PyInstaller 打包产物
+backend/dist/
+backend/build/
+backend/ai-backend.spec
+build/
