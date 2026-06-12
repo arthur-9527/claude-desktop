@@ -214,67 +214,33 @@ class SessionClient:
                     model_name = self.options_dict.get("model", "")
                     pass
 
-                # 如果有图片，检查模型是否支持视觉
+                # 新架构：不再发送 base64 图片数据给 LLM
+                # 所有图片通过 read_image MCP 工具按需获取
                 if images:
-                    supports_vision = None
-                    try:
-                        from .model_capabilities import ModelCapabilities
-                        supports_vision = ModelCapabilities.supports_vision(model_name)
-                    except Exception:
-                        pass  # 检测失败则按原逻辑发送
-                    
-                    if supports_vision is False:
-                        # 模型不支持视觉 → 不发图片，改为文本告知 AI
-                        image_ids = [img.get("image_id", "") for img in images if img.get("image_id")]
-                        image_ids_str = ", ".join(image_ids)
-                        modified_prompt = (
-                            f"{prompt}\n\n"
-                            f"[用户附加了 {len(images)} 张图片，但当前模型不支持视觉输入。\n"
-                            f"图片已缓存，ID: {image_ids_str}\n"
-                            f"如果你有视觉理解工具，可以调用它来分析图片。]"
-                        )
-                        logger.info(
-                            f"[SessionClient] 模型不支持视觉, 改为文本提示: "
-                            f"model={model_name}, images={len(images)}张, ids=[{image_ids_str}]"
-                        )
-                        # 纯文本提示（模型不支持视觉）
-                        async def text_prompt_stream():
-                            yield {
-                                "type": "user",
-                                "message": {"role": "user", "content": modified_prompt},
-                                "parent_tool_use_id": None,
-                                "session_id": query_session_id or "default",
-                            }
-                        await self._client.query(text_prompt_stream(), session_id=query_session_id)
-                    else:
-                        # 支持视觉或未知 → 发送多模态消息
-                        content_blocks: list = [{"type": "text", "text": prompt}]
-                        for img in images:
-                            media_type = f"image/{img.get('format', 'webp')}"
-                            content_blocks.append({
-                                "type": "image",
-                                "source": {
-                                    "type": "base64",
-                                    "media_type": media_type,
-                                    "data": img.get("base64_data", ""),
-                                },
-                            })
-                        
-                        async def image_message_stream():
-                            """异步生成器：产生多模态用户消息"""
-                            msg = {
-                                "type": "user",
-                                "message": {"role": "user", "content": content_blocks},
-                                "parent_tool_use_id": None,
-                                "session_id": query_session_id or "default",
-                            }
-                            yield msg
-                        
-                        logger.info(
-                            f"[SessionClient] 发送多模态消息: "
-                            f"text={len(prompt)}chars, images={len(images)}张"
-                        )
-                        await self._client.query(image_message_stream(), session_id=query_session_id)
+                    image_ids = [img.get("image_id", "") for img in images if img.get("image_id")]
+                    image_ids_str = ", ".join(image_ids)
+
+                    # 只发送文字提示 + 图片 ID，不由代理判断模型视觉能力
+                    image_context = (
+                        f"\n\n[用户附加了 {len(images)} 张图片。\n"
+                        f"图片已缓存，ID: {image_ids_str}\n"
+                        f"你可以调用 read_image 工具来查看任意一张图片。]"
+                    )
+                    modified_prompt = prompt + image_context
+
+                    logger.info(
+                        f"[SessionClient] 发送文本提示(含图片ID): "
+                        f"model={model_name}, images={len(images)}张, ids=[{image_ids_str}]"
+                    )
+
+                    async def text_with_image_ids_stream():
+                        yield {
+                            "type": "user",
+                            "message": {"role": "user", "content": modified_prompt},
+                            "parent_tool_use_id": None,
+                            "session_id": query_session_id or "default",
+                        }
+                    await self._client.query(text_with_image_ids_stream(), session_id=query_session_id)
                 else:
                     # 纯文本消息 → 必须使用 AsyncIterable 模式
                     # （can_use_tool 回调强制要求 stream 模式）
@@ -898,7 +864,25 @@ class TaskAgent:
         
         # 钩子：任务开始
         await self._hooks.on_task_start(task_id, prompt)
-        
+
+        # 在执行前将图片预缓存到内存（供 read_image 工具使用）
+        if images:
+            try:
+                from .image_cache import get_image_cache
+                cache = get_image_cache()
+                for img in images:
+                    cache.set(
+                        image_id=img.get("image_id", ""),
+                        base64_data=img.get("base64_data", ""),
+                        width=img.get("width", 0),
+                        height=img.get("height", 0),
+                        thumbnail=img.get("thumbnail", ""),
+                        format=img.get("format", "jpeg"),
+                    )
+                logger.info(f"[TaskAgent] 图片已预缓存到内存: {len(images)} 张")
+            except Exception as e:
+                logger.warning(f"[TaskAgent] 图片预缓存失败: {e}")
+
         try:
             # Step 4: 执行（传入图片数据给 SDK）
             result = await client.execute(

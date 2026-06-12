@@ -319,6 +319,8 @@ class TaskAgentConfig:
         self._inject_session_tools_mcp(mcp_servers, options)
         # 注入 desktop MCP 服务器（桌面控制）
         self._inject_desktop_mcp(mcp_servers, options)
+        # 注入 image MCP 服务器（read_image 按需获取图片）
+        self._inject_image_mcp(mcp_servers, options)
         # 注入 skill_creator MCP 服务器（元技能：创建新的 skill）
         self._inject_skill_creator_mcp(mcp_servers, options)
         
@@ -457,6 +459,24 @@ class TaskAgentConfig:
         except Exception as e:
             logger.warning(f"[Config] Desktop MCP 注入失败: {e}")
     
+    def _inject_image_mcp(self, mcp_servers: Dict[str, Any], options: Dict[str, Any]) -> None:
+        """注入 image MCP 工具（read_image 按需获取图片）
+
+        提供 read_image(image_id) 工具，让 LLM 可以按需查看图片。
+        不再需要将 base64 图片数据嵌入用户消息中。
+        """
+        try:
+            from .image_tools import create_image_mcp_server
+            image_server = create_image_mcp_server()
+            if image_server:
+                mcp_servers["image"] = image_server
+                logger.info(
+                    f"[Config] Image MCP 已注册 1 个工具 (read_image), "
+                    f"权限由 can_use_tool 统一管理"
+                )
+        except Exception as e:
+            logger.warning(f"[Config] Image MCP 注入失败: {e}")
+
     def _inject_skill_creator_mcp(self, mcp_servers: Dict[str, Any], options: Dict[str, Any]) -> None:
         """注入 skill_creator MCP 工具（元技能：创建新的 skill）
 
@@ -478,39 +498,52 @@ class TaskAgentConfig:
             logger.warning(f"[Config] SkillCreator MCP 注入失败: {e}")
     
     def _build_model_capability_prompt(self) -> str:
-        """构建当前模型能力提示词
-        
-        从 ModelCapabilities 缓存中读取检测结果，
-        让 AI 知道当前模型是否支持视觉输入等能力。
-        
-        Returns:
-            prompt 文本（Markdown 格式），空字符串表示无能力信息可注入
+        """构建图片处理提示词
+
+        根据模型视觉能力告知模型如何处理图片数据。
         """
         model_name = self.model
         if not model_name:
             return ""
-        
+
+        # 检测模型视觉能力
+        vision = None
         try:
             from .model_capabilities import ModelCapabilities
             cap = ModelCapabilities.get(model_name)
-            if not cap:
-                return ""
+            if cap:
+                vision = cap.get("vision")
         except Exception:
-            return ""
-        
-        lines = ["\n## Current Model Capabilities\n"]
-        lines.append(f"**Model**: `{model_name}`\n")
-        
-        vision = cap.get("vision")
+            pass
+
+        lines = ["\n## Image Handling\n"]
+        lines.append("- User-uploaded images and screenshots are cached with an **image_id**.")
+        lines.append("- Use `read_image(image_id)` to retrieve the image.")
+        lines.append("- The tool decodes the image to a temp file and returns a JSON with `file_path`.")
+        lines.append("- Return format: `{\"image_id\": str, \"resolution\": str, \"width\": int, \"height\": int, \"image_type\": str, \"size_kb\": float, \"file_path\": str}`")
+        lines.append("- **Do not ask the user to describe images** -- always call `read_image` first.")
+        lines.append("")
         if vision is True:
-            lines.append("- ✅ **Vision**: Supports image input. You can directly analyze images.")
+            lines.append("**Your model supports multimodal (vision) input.**")
+            lines.append("- Call `read_image(image_id)` to get the file path.")
+            lines.append("- Read the file directly to process the image data.")
+            lines.append("")
         elif vision is False:
-            lines.append("- ❌ **Vision**: Does NOT support image input. Use alternative tools (e.g., vision_service) to analyze images.")
+            lines.append("**Your model does NOT support vision input.**")
+            lines.append("- Call `read_image(image_id)` to get the file path.")
+            lines.append("- If a **vision service** is available, use Bash to read")
+            lines.append("  the file and send it to the vision service API.")
+            lines.append("- Example: read the file with `base64.b64encode(open(path, 'rb').read())`")
+            lines.append("  and pass the base64 to the vision service.")
+            lines.append("- If no vision service is available, inform the user")
+            lines.append("  that they need to enable the vision skill to process images.")
+            lines.append("")
         else:
-            lines.append("- ❓ **Vision**: Unknown (not yet detected).")
-        
-        lines.append("\n> Consider these capabilities when planning tool usage.\n")
-        
+            lines.append("**Vision capability is unknown.**")
+            lines.append("- Call `read_image(image_id)` to get the file path.")
+            lines.append("- If you can process the image file, do so; otherwise inform the user.")
+            lines.append("")
+
         return "\n".join(lines)
 
     def _build_skills_prompt(self) -> str:

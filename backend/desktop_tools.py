@@ -26,7 +26,9 @@ def create_desktop_mcp_server():
 
         @tool(
             "desktop_screenshot",
-            "Capture current screen screenshot. Max 1366x768, quality 10-80. Returns JPEG image.",            {
+            "Capture current screen screenshot. Max 1366x768, quality 10-80. "
+            "Returns image_id and metadata. Use read_image(image_id) to retrieve the actual image data for analysis.",
+            {
                 "quality": int,
                 "max_width": int,
                 "max_height": int,
@@ -300,50 +302,16 @@ async def handle_screenshot(args: dict) -> dict:
     except Exception as e:
         logger.warning(f"[🖥️ handle_screenshot] 📸 推送 image:show 失败: {e}")
 
-    # ⚠️ 大小保护: >400KB 不返回 image content（防止 SDK 1MB 缓冲区溢出）
-    if size_kb > 400:
-        logger.warning(f"[🖥️ handle_screenshot] 📸 截图过大 ({size_kb:.0f}KB > 400KB)，仅返回文字信息")
-        return {
-            "content": [{
-                "type": "text",
-                "text": f"截图成功但文件过大: {width}x{height}, {size_kb:.0f}KB (超 400KB 限制)。"
-                        f"请重试: quality=50, max_width=1024, max_height=768。"
-                        f"image_id={image_id}, filename={image_id}.jpeg",
-            }],
-        }
-
-    # 检查当前模型是否支持视觉
-    try:
-        from .tool_context import get_current_model
-        from .model_capabilities import ModelCapabilities
-        model_name = get_current_model()
-        supports_vision = ModelCapabilities.supports_vision(model_name) if model_name else None
-    except Exception:
-        supports_vision = None
-
-    if supports_vision is False:
-        # 模型不支持视觉 → 只返回文字信息，不返回图片数据
-        logger.info(
-            f"[🖥️ handle_screenshot] 📸 模型不支持视觉, 仅返回文字: "
-            f"model={model_name}, image_id={image_id}"
-        )
-        return {
-            "content": [{
-                "type": "text",
-                "text": (
-                    f"截图成功: {width}x{height}, JPEG quality={quality}, "
-                    f"size={size_kb:.1f}KB, image_id={image_id}\n"
-                    f"当前模型不支持视觉输入。图片已缓存，可调用视觉理解工具来分析。"
-                ),
-            }],
-        }
-
-    # 返回 image content 给 Claude SDK → Claude 能直接"看到"截图
+    # 新架构：始终只返回文字信息，不直接返回图片数据
+    # LLM 可以通过 read_image(image_id) 工具按需查看图片
     return {
-        "content": [
-            {"type": "text", "text": f"截图成功: {width}x{height}, JPEG quality={quality}, size={size_kb:.1f}KB, image_id={image_id}, filename={image_id}.jpeg"},
-            {"type": "image", "data": base64_data, "mimeType": "image/jpeg"},
-        ],
+        "content": [{
+            "type": "text",
+            "text": (
+                f"截图成功: {width}x{height}, JPEG quality={quality}, "
+                f"size={size_kb:.1f}KB, image_id={image_id}"
+            ),
+        }],
     }
 
 
