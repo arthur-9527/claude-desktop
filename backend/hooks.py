@@ -513,8 +513,9 @@ class HookManager:
         tool_id: str,
     ) -> bool:
         """工具调用审批
-        
+
         所有钩子都批准才批准。如果任一钩子拒绝，则拒绝。
+        异常时默认放行（return True），避免单个钩子故障阻塞任务。
         """
         for hook in self._hooks:
             try:
@@ -522,8 +523,9 @@ class HookManager:
                 if not approved:
                     return False
             except Exception as e:
-                logger.warning(f"[HookManager] 审批钩子异常: {e}")
-                return False
+                logger.warning(f"[HookManager] 审批钩子异常 (放行): {e}")
+                # 异常时放行，避免因 WebSocket 等临时故障阻塞任务
+                continue
         return True
     
     async def on_tool_result(

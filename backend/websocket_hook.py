@@ -24,11 +24,27 @@ import time
 from typing import Dict, Any, Optional, TYPE_CHECKING
 from loguru import logger
 
+from typing import Callable, Awaitable, TYPE_CHECKING
+
 from .hooks import AgentHook
 from .models import TaskResult
 
 if TYPE_CHECKING:
     from app.realtime.agent_ws_manager import AgentWSManager
+
+# SDK can_use_tool 类型（仅在类型检查时导入）
+try:
+    from claude_agent_sdk.types import (
+        ToolPermissionContext,
+        PermissionResult,
+        PermissionResultAllow,
+        PermissionResultDeny,
+    )
+except ImportError:
+    # 运行时兜底定义（SDK 不可用时）
+    class ToolPermissionContext: pass
+    class PermissionResult: pass
+    PermissionResultAllow = PermissionResultDeny = object
 
 
 class WebSocketHook(AgentHook):
@@ -70,6 +86,126 @@ class WebSocketHook(AgentHook):
             f"approval_timeout={approval_timeout}ms, "
             f"export_panel_html={export_panel_html}"
         )
+
+    # ===== SDK can_use_tool 回调工厂 =====
+
+    async def create_permission_handler(self) -> Callable:
+        """创建 SDK can_use_tool 兼容的权限处理回调
+
+        返回一个 async function，签名匹配 CanUseTool 类型：
+            (tool_name: str, tool_input: dict, context: ToolPermissionContext)
+            -> Awaitable[PermissionResult]
+
+        流程：
+        1. auto_approve_tools=True → 直接 PermissionResultAllow
+        2. 否则发送 approval:request 到前端
+        3. 创建 Future 等待用户响应
+        4. 超时自动拒绝（interrupt=False，不中断对话）
+        """
+        ws_manager = self._ws_manager
+        approval_timeout = self._approval_timeout
+        auto_approve = self._auto_approve_tools
+        pending = self._pending_approvals
+
+        async def handle_permission(
+            tool_name: str,
+            tool_input: dict,
+            context: "ToolPermissionContext",
+        ) -> "PermissionResult":
+            logger.info(
+                f"[🐍 Hook] 🔧 can_use_tool: {tool_name}, "
+                f"auto_approve={auto_approve}"
+            )
+
+            # 自动批准模式
+            if auto_approve:
+                logger.info(f"[WebSocketHook] 自动批准: {tool_name}")
+                await ws_manager.broadcast_log_entry(
+                    level="info",
+                    message=f"Tool: {tool_name}",
+                    source="agent",
+                    extra={
+                        "event_type": "tool_use",
+                        "tool_name": tool_name,
+                    },
+                )
+                return PermissionResultAllow()
+
+            # 利用 context 中的展示信息（SDK CLI 自动生成的）
+            tool_use_id = getattr(context, "tool_use_id", None) or ""
+            display_name = getattr(context, "display_name", None) or tool_name
+            decision_reason = getattr(context, "decision_reason", None)
+            title_text = getattr(context, "title", None) or f"工具调用确认"
+            description = getattr(context, "description", None) or ""
+
+            approval_id = f"approval-{tool_use_id or uuid.uuid4().hex[:12]}"
+            future = asyncio.get_event_loop().create_future()
+            pending[approval_id] = future
+
+            logger.info(
+                f"[🐍 Hook] 📤 发送审批请求到前端: {tool_name}"
+            )
+
+            metadata = {
+                "tool_name": tool_name,
+                "tool_input": tool_input,
+                "tool_use_id": tool_use_id,
+                "display_name": display_name,
+                "decision_reason": decision_reason,
+            }
+
+            await ws_manager.broadcast_approval_request(
+                id=approval_id,
+                title=title_text,
+                content=description or f"是否允许执行: {tool_name}？",
+                type="confirm",
+                timeout=approval_timeout,
+                metadata=metadata,
+            )
+
+            logger.info(
+                f"[WebSocketHook] 审批请求已发送: "
+                f"approval_id={approval_id}, tool={tool_name}"
+            )
+
+            try:
+                approved = await asyncio.wait_for(
+                    future, timeout=approval_timeout / 1000.0
+                )
+                logger.info(
+                    f"[🐍 Hook] ✅ 审批结果: {tool_name}, approved={approved}"
+                )
+                if approved:
+                    # 用户批准后立即通知前端"正在执行"
+                    await ws_manager.broadcast_log_entry(
+                        level="info",
+                        message=f"Tool: {tool_name}",
+                        source="agent",
+                        extra={
+                            "task_id": getattr(self, "_current_task_id", None),
+                            "event_type": "tool_use",
+                            "tool_name": tool_name,
+                        },
+                    )
+                    return PermissionResultAllow()
+                return PermissionResultDeny(
+                    message="用户拒绝",
+                    interrupt=False,  # 不中断对话
+                )
+            except asyncio.TimeoutError:
+                logger.warning(
+                    f"[🐍 Hook] ⏰ 审批超时: {tool_name}，自动拒绝"
+                )
+                await ws_manager.broadcast_approval_cancel(
+                    id=approval_id, reason="timeout"
+                )
+                pending.pop(approval_id, None)
+                return PermissionResultDeny(
+                    message="审批超时",
+                    interrupt=False,  # 不中断对话
+                )
+
+        return handle_permission
 
     # ===== 生命周期 =====
 

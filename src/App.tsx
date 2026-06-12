@@ -201,11 +201,25 @@ function formatLogMessage(msg: string, extra?: Record<string, unknown>): string 
   // ========== 工具调用 ==========
   if (eventType === 'tool_use' || (toolName && msg.startsWith('Tool:'))) {
     if (toolName) {
-      // 精确匹配
-      if (TOOL_LABEL_MAP[toolName]) return TOOL_LABEL_MAP[toolName];
+      // 剥离 mcp__{server}__ 前缀，获取实际工具名
+      // 例如: mcp__desktop__desktop_screenshot → desktop_screenshot
+      let strippedName = toolName;
+      const mcpMatch = toolName.match(/^mcp__\w+__/);
+      if (mcpMatch) {
+        strippedName = toolName.slice(mcpMatch[0].length);
+      }
+
+      // 精确匹配（用剥离后的名称）
+      if (TOOL_LABEL_MAP[strippedName]) return TOOL_LABEL_MAP[strippedName];
       // 桌面工具前缀匹配
       for (const [prefix, label] of Object.entries(DESKTOP_PREFIX_MAP)) {
-        if (toolName.startsWith(prefix)) return label;
+        if (strippedName.startsWith(prefix)) return label;
+      }
+      // MCP 工具友好回退: [服务器名] 工具名
+      if (mcpMatch) {
+        const serverPart = toolName.slice(4, -strippedName.length - 2); // mcp__{server}__
+        const friendlyName = strippedName.replace(/_/g, ' ');
+        return `🔌 [${serverPart}] ${friendlyName}...`;
       }
       // web_search 相关
       if (toolName.includes('search') || toolName.includes('web')) return '🔍 正在检索...';
@@ -216,8 +230,9 @@ function formatLogMessage(msg: string, extra?: Record<string, unknown>): string 
   // ========== 工具结果 ==========
   if (eventType === 'tool_result' || msg.startsWith('Tool Result:')) {
     if (toolName) {
-      const cleanName = toolName.replace(/_/g, ' ');
-      return `✅ ${cleanName} 执行完毕`;
+      // 剥离 mcp__ 前缀显示友好名称
+      const stripped = toolName.replace(/^mcp__\w+__/, '').replace(/_/g, ' ');
+      return `✅ ${stripped} 执行完毕`;
     }
     return '✅ 工具执行完毕';
   }

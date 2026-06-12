@@ -237,7 +237,15 @@ class SessionClient:
                             f"[SessionClient] 模型不支持视觉, 改为文本提示: "
                             f"model={model_name}, images={len(images)}张, ids=[{image_ids_str}]"
                         )
-                        await self._client.query(modified_prompt, session_id=query_session_id)
+                        # 纯文本提示（模型不支持视觉）
+                        async def text_prompt_stream():
+                            yield {
+                                "type": "user",
+                                "message": {"role": "user", "content": modified_prompt},
+                                "parent_tool_use_id": None,
+                                "session_id": query_session_id or "default",
+                            }
+                        await self._client.query(text_prompt_stream(), session_id=query_session_id)
                     else:
                         # 支持视觉或未知 → 发送多模态消息
                         content_blocks: list = [{"type": "text", "text": prompt}]
@@ -268,7 +276,16 @@ class SessionClient:
                         )
                         await self._client.query(image_message_stream(), session_id=query_session_id)
                 else:
-                    await self._client.query(prompt, session_id=query_session_id)
+                    # 纯文本消息 → 必须使用 AsyncIterable 模式
+                    # （can_use_tool 回调强制要求 stream 模式）
+                    async def text_prompt_stream():
+                        yield {
+                            "type": "user",
+                            "message": {"role": "user", "content": prompt},
+                            "parent_tool_use_id": None,
+                            "session_id": query_session_id or "default",
+                        }
+                    await self._client.query(text_prompt_stream(), session_id=query_session_id)
                 
                 # 接收响应
                 async for message in self._client.receive_response():
@@ -292,28 +309,14 @@ class SessionClient:
                                     f"name={block.name}, id={block.id[:20]}..., "
                                     f"input={tool_input_summary}"
                                 )
-                                approved = await self._hooks.on_tool_use(
-                                    tool_name=block.name,
-                                    tool_input=block.input,
-                                    tool_id=block.id,
-                                )
-                                
-                                if approved:
-                                    tool_calls.append({
-                                        "tool": block.name,
-                                        "input": block.input,
-                                        "id": block.id,
-                                    })
-                                    logger.info(f"[🔧 SessionClient] ✅ 工具已批准，等待执行: {block.name}")
-                                else:
-                                    logger.warning(f"[🔧 SessionClient] ❌ 工具被拒绝: {block.name}")
-                                    aborted = True
-                                    # 发送中断信号
-                                    try:
-                                        await self._client.interrupt()
-                                    except Exception:
-                                        pass
-                                    break
+                                # 权限审批已由 SDK can_use_tool 回调在前端处理完毕
+                                # 此处仅仅记录工具调用（不再手动调用 hooks.on_tool_use）
+                                tool_calls.append({
+                                    "tool": block.name,
+                                    "input": block.input,
+                                    "id": block.id,
+                                })
+                                logger.info(f"[🔧 SessionClient] ✅ 工具已执行: {block.name}")
                             
                             elif isinstance(block, ToolResultBlock):
                                 # 🔧 修复：从 tool_calls 中查找匹配的 tool_name（SDK 的 ToolResultBlock 不直接带 tool_name）
@@ -614,6 +617,20 @@ class TaskAgent:
     def clear_hooks(self) -> None:
         """清空所有钩子"""
         self._hooks.clear_hooks()
+
+    async def _get_can_use_tool_handler(self):
+        """从注册的 hooks 中提取 SDK can_use_tool 回调
+
+        查找 WebSocketHook 实例，用其 create_permission_handler() 创建
+        适配 SDK CanUseTool 签名的回调，用于统一处理工具权限。
+        """
+        from .websocket_hook import WebSocketHook
+        for hook in self._hooks._hooks:
+            if isinstance(hook, WebSocketHook):
+                logger.debug("[TaskAgent] 找到 WebSocketHook，创建 can_use_tool 回调")
+                return await hook.create_permission_handler()
+        logger.debug("[TaskAgent] 未找到 WebSocketHook，跳过 can_use_tool")
+        return None
     
     # ===== 客户端管理 =====
     
@@ -652,7 +669,10 @@ class TaskAgent:
                     del self._session_clients[session_id]
             
             # 创建新的 SessionClient
-            options_dict = self._config.to_sdk_options()
+            can_use_tool_handler = await self._get_can_use_tool_handler()
+            options_dict = self._config.to_sdk_options(
+                can_use_tool=can_use_tool_handler,
+            )
             # 应用模型覆盖
             if model_override:
                 options_dict["model"] = model_override

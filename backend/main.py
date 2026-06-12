@@ -138,11 +138,12 @@ class BackendApp:
             config = get_config()
             await self._agent.start()
 
-            # 添加 WebSocket 钩子
+            # 添加 WebSocket 钩子（从 config 读取 autoApproveTools）
             ws_manager = get_ws_manager()
+            config = get_config()
             self._ws_hook = WebSocketHook(
                 ws_manager=ws_manager,
-                auto_approve_tools=self._auto_approve_tools,
+                auto_approve_tools=getattr(config, 'auto_approve_tools', self._auto_approve_tools),
             )
             self._agent.add_hook(self._ws_hook)
 

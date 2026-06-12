@@ -42,10 +42,9 @@ class TaskAgentConfig:
     permission_mode: str = "acceptEdits"  # 权限模式
     
     # ===== 工具配置 =====
-    allowed_tools: List[str] = field(default_factory=lambda: [
-        "Skill", "Read", "Write", "Edit", "Bash", 
-        "Grep", "Glob", "WebSearch", "WebFetch"
-    ])
+    # 默认空列表 = 所有工具都需要经过 can_use_tool 回调审批
+    # 用户可在 settings.json 中配置 allowedTools 来豁免某些常用工具
+    allowed_tools: List[str] = field(default_factory=list)
     
     # ===== 文件系统配置 =====
     # 配置源: user, project, local（逗号分隔）
@@ -284,8 +283,16 @@ class TaskAgentConfig:
     
     # ===== SDK Options 构建 =====
     
-    def to_sdk_options(self) -> Dict[str, Any]:
-        """转换为 SDK ClaudeAgentOptions 参数"""
+    def to_sdk_options(
+        self,
+        can_use_tool: Optional[Callable] = None,
+    ) -> Dict[str, Any]:
+        """转换为 SDK ClaudeAgentOptions 参数
+
+        Args:
+            can_use_tool: SDK can_use_tool 回调（由 WebSocketHook 提供，
+                          用于处理 CLI 评估为 "ask" 的权限请求）
+        """
         options: Dict[str, Any] = {
             "max_turns": self.max_turns,
             "permission_mode": self.permission_mode,
@@ -317,7 +324,11 @@ class TaskAgentConfig:
         
         if mcp_servers:
             options["mcp_servers"] = mcp_servers
-        
+
+        # 注入 can_use_tool 回调（统一审核入口，由 WebSocketHook 提供）
+        if can_use_tool:
+            options["can_use_tool"] = can_use_tool
+
         # 系统提示
         prompt_parts = []
         if self.system_prompt:
@@ -378,14 +389,7 @@ class TaskAgentConfig:
             skill_server = create_skills_mcp_server()
             if skill_server:
                 mcp_servers["skills"] = skill_server
-                skill_tool_names = [
-                    "mcp__skills__skills_list",
-                    "mcp__skills__skill_view",
-                ]
-                for name in skill_tool_names:
-                    if name not in options["allowed_tools"]:
-                        options["allowed_tools"].append(name)
-                logger.debug("[Config] Skills MCP 工具已注入")
+                logger.debug("[Config] Skills MCP 工具已注入（权限由 can_use_tool 统一管理）")
         except Exception as e:
             logger.warning(f"[Config] Skills MCP 注入失败: {e}")
     
@@ -396,14 +400,7 @@ class TaskAgentConfig:
             memory_server = create_context_memory_server()
             if memory_server:
                 mcp_servers["context_memory"] = memory_server
-                memory_tool_names = [
-                    "mcp__context_memory__memory_search",
-                    "mcp__context_memory__memory_compact",
-                ]
-                for name in memory_tool_names:
-                    if name not in options["allowed_tools"]:
-                        options["allowed_tools"].append(name)
-                logger.debug("[Config] ContextMemory MCP 工具已注入")
+                logger.debug("[Config] ContextMemory MCP 工具已注入（权限由 can_use_tool 统一管理）")
         except Exception as e:
             logger.warning(f"[Config] ContextMemory MCP 注入失败: {e}")
     
@@ -414,15 +411,7 @@ class TaskAgentConfig:
             prefs_server = create_user_prefs_server()
             if prefs_server:
                 mcp_servers["user_prefs"] = prefs_server
-                prefs_tool_names = [
-                    "mcp__user_prefs__prefs_set",
-                    "mcp__user_prefs__prefs_get",
-                    "mcp__user_prefs__prefs_list",
-                ]
-                for name in prefs_tool_names:
-                    if name not in options["allowed_tools"]:
-                        options["allowed_tools"].append(name)
-                logger.debug("[Config] UserPrefs MCP 工具已注入")
+                logger.debug("[Config] UserPrefs MCP 工具已注入（权限由 can_use_tool 统一管理）")
         except Exception as e:
             logger.warning(f"[Config] UserPrefs MCP 注入失败: {e}")
     
@@ -442,65 +431,35 @@ class TaskAgentConfig:
             session_server = create_session_mcp_server()
             if session_server:
                 mcp_servers["session_tools"] = session_server
-                session_tool_names = [
-                    "mcp__session_tools__db_get_current_session",
-                    "mcp__session_tools__db_get_session",
-                    "mcp__session_tools__db_list_sessions",
-                    "mcp__session_tools__db_search_content",
-                    "mcp__session_tools__db_extract_summary",
-                    "mcp__session_tools__db_save_summary",
-                ]
-                for name in session_tool_names:
-                    if name not in options["allowed_tools"]:
-                        options["allowed_tools"].append(name)
                 logger.info(
                     f"[Config] 🗄️ SessionTools MCP 已注册 6 个工具, "
-                    f"allowed_tools 总数: {len(options['allowed_tools'])}"
+                    f"权限由 can_use_tool 统一管理"
                 )
         except Exception as e:
             logger.warning(f"[Config] SessionTools MCP 注入失败: {e}")
 
     def _inject_desktop_mcp(self, mcp_servers: Dict[str, Any], options: Dict[str, Any]) -> None:
         """注入 desktop MCP 工具（桌面控制）
-        
+
         暴露桌面控制工具（截图、鼠标、键盘操作），让 AI 可以操控本机桌面。
         注意：桌面控制工具涉及系统级操作，需要用户手动批准。
+        不再加入 allowed_tools，由 can_use_tool 统一管理审批。
         """
         try:
             from .desktop_tools import create_desktop_mcp_server
             desktop_server = create_desktop_mcp_server()
             if desktop_server:
                 mcp_servers["desktop"] = desktop_server
-                # 🔧 关键：将桌面工具加入 allowed_tools 白名单（否则 Claude 看不到这些工具）
-                desktop_tool_names = [
-                    "mcp__desktop__desktop_screenshot",
-                    "mcp__desktop__desktop_screen_info",
-                    "mcp__desktop__desktop_mouse_move",
-                    "mcp__desktop__desktop_mouse_click",
-                    "mcp__desktop__desktop_mouse_scroll",
-                    "mcp__desktop__desktop_mouse_drag",
-                    "mcp__desktop__desktop_mouse_press",
-                    "mcp__desktop__desktop_mouse_release",
-                    "mcp__desktop__desktop_mouse_position",
-                    "mcp__desktop__desktop_keyboard_type",
-                    "mcp__desktop__desktop_keyboard_hotkey",
-                    "mcp__desktop__desktop_keyboard_press",
-                    "mcp__desktop__desktop_keyboard_release",
-                ]
-                for name in desktop_tool_names:
-                    if name not in options["allowed_tools"]:
-                        options["allowed_tools"].append(name)
                 logger.info(
-                    f"[Config] 🖥️ Desktop MCP 已注册 {len(desktop_tool_names)} 个工具, "
-                    f"allowed_tools 总数: {len(options['allowed_tools'])}, "
-                    f"列表: {options['allowed_tools']}"
+                    f"[Config] 🖥️ Desktop MCP 已注册 13 个桌面控制工具, "
+                    f"权限由 can_use_tool 统一管理"
                 )
         except Exception as e:
             logger.warning(f"[Config] Desktop MCP 注入失败: {e}")
     
     def _inject_skill_creator_mcp(self, mcp_servers: Dict[str, Any], options: Dict[str, Any]) -> None:
         """注入 skill_creator MCP 工具（元技能：创建新的 skill）
-        
+
         提供 3 个工具让 AI 自主创建和管理 skills：
         - skill_create: 创建新 skill
         - skill_validate: 验证 skill 格式
@@ -511,17 +470,9 @@ class TaskAgentConfig:
             creator_server = create_skill_creator_server()
             if creator_server:
                 mcp_servers["skill_creator"] = creator_server
-                creator_tool_names = [
-                    "mcp__skill_creator__skill_create",
-                    "mcp__skill_creator__skill_validate",
-                    "mcp__skill_creator__skill_template",
-                ]
-                for name in creator_tool_names:
-                    if name not in options["allowed_tools"]:
-                        options["allowed_tools"].append(name)
                 logger.info(
                     f"[Config] 🛠️ SkillCreator MCP 已注册 3 个工具, "
-                    f"allowed_tools 总数: {len(options['allowed_tools'])}"
+                    f"权限由 can_use_tool 统一管理"
                 )
         except Exception as e:
             logger.warning(f"[Config] SkillCreator MCP 注入失败: {e}")
