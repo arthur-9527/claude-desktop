@@ -791,6 +791,14 @@ async def main():
     try:
         await app.run_forever()
     finally:
+        # 清理 vision 服务
+        try:
+            from . import vision_service
+            vision_service.cleanup()
+            logger.info("[BackendApp] Vision 服务已清理")
+        except Exception as e:
+            logger.warning(f"[BackendApp] Vision 清理失败: {e}")
+        
         close_db()
 
 

@@ -70,6 +70,10 @@ class TaskAgentConfig:
     # ===== 审批配置 =====
     auto_approve_tools: bool = False  # 自动批准工具调用
     approval_timeout: float = 60.0     # 审批超时（秒）
+
+    # ===== Vision 服务配置 =====
+    vision_enabled: bool = False       # 是否启用视觉服务
+    vision_port: int = 8889            # llama-server 端口（默认 8889）
     
     def __post_init__(self):
         """初始化后加载配置"""
@@ -205,6 +209,12 @@ class TaskAgentConfig:
                 self.session_idle_timeout = float(agent_settings["sessionIdleTimeout"])
             if agent_settings.get("autoApproveTools") is not None:
                 self.auto_approve_tools = agent_settings["autoApproveTools"]
+            
+            # 读取 vision 配置
+            if agent_settings.get("visionEnabled") is not None:
+                self.vision_enabled = agent_settings["visionEnabled"]
+            if agent_settings.get("visionPort") is not None:
+                self.vision_port = agent_settings["visionPort"]
                 
         except (json.JSONDecodeError, IOError) as e:
             # 配置文件解析失败，使用默认值
@@ -332,6 +342,16 @@ class TaskAgentConfig:
         skills_prompt = self._build_skills_prompt()
         if skills_prompt:
             prompt_parts.append(skills_prompt)
+        
+        # 注入 vision 状态提示词（如果 vision 服务已开启）
+        try:
+            from .tool_context import build_vision_prompt
+            vision_prompt = build_vision_prompt()
+            if vision_prompt:
+                prompt_parts.append(vision_prompt)
+                logger.info(f"[Config] 已注入 vision 提示词 ({len(vision_prompt)} 字符)")
+        except Exception as e:
+            logger.warning(f"[Config] vision 提示词注入失败: {e}")
         
         if prompt_parts:
             options["system_prompt"] = {

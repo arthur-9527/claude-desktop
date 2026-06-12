@@ -57,6 +57,13 @@ class MessageType:
     SESSION_RENAME = "session:rename"      # 重命名会话
     SESSION_TAG = "session:tag"            # 标记会话
 
+    # Vision 服务管理
+    VISION_STATUS = "vision:status"                 # 查询 vision 状态
+    VISION_START = "vision:start"                   # 启动 vision 服务
+    VISION_STOP = "vision:stop"                     # 停止 vision 服务
+    VISION_CHANGED = "vision:changed"               # vision 状态变化通知
+    VISION_PORT = "vision:port"                     # 更新端口配置
+
     # 桌面控制
     DESKTOP_SCREENSHOT = "desktop:screenshot"       # 截图
     DESKTOP_SCREEN_INFO = "desktop:screen:info"     # 屏幕信息

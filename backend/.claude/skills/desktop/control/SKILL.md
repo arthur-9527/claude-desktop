@@ -46,7 +46,7 @@ normalized_y = round(pixel_y / image_height × 1000)
 | `desktop_screenshot` | 截取当前屏幕 | quality(10-80), max_width(≤1366), max_height(≤768) |
 | `desktop_screen_info` | 获取屏幕分辨率/缩放等 | 无参数 |
 
-**截图参数规范：**
+**！！！非常重要，截图参数规范：**
 - `quality`：压缩质量 10-80。默认 60，高精度需求用 80，快速预览用 30-50
 - `max_width`：最大宽度 ≤1366（硬限制，防 SDK 缓冲区溢出）
 - `max_height`：最大高度 ≤768（硬限制，防 SDK 缓冲区溢出）

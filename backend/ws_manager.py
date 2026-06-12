@@ -25,6 +25,12 @@ from .message_types import (
     TaskResultData,
 )
 from .image_cache import get_image_cache
+from . import vision_service
+from . import tool_context as ctx
+from .config import get_config, reload_config
+
+# 导入 MessageType 用于消息路由
+from .message_types import MessageType
 
 
 class AgentWSManager:
@@ -401,6 +407,20 @@ class AgentWSManager:
                     self._on_approval_response(msg_data)
                 return
             
+            # 处理 Vision 服务消息（内置路由，无需注册）
+            if msg_type == MessageType.VISION_STATUS:
+                await self._handle_vision_status()
+                return
+            elif msg_type == MessageType.VISION_START:
+                await self._handle_vision_start(msg_data)
+                return
+            elif msg_type == MessageType.VISION_STOP:
+                await self._handle_vision_stop()
+                return
+            elif msg_type == MessageType.VISION_PORT:
+                await self._handle_vision_port(msg_data)
+                return
+
             # 调用注册的处理器
             handler = self._message_handlers.get(msg_type)
             if handler:
@@ -408,11 +428,187 @@ class AgentWSManager:
                 await handler(msg_data)
             else:
                 logger.warning(f"[AgentWSManager] 未知消息类型: {msg_type}")
-                
+
         except json.JSONDecodeError as e:
             logger.error(f"[AgentWSManager] 消息解析失败: {e}")
         except Exception as e:
             logger.exception(f"[AgentWSManager] 消息处理异常: {e}")
+
+    # ===== Vision 服务消息处理 =====
+
+    async def _handle_vision_status(self) -> None:
+        """处理 vision 状态查询"""
+        status = vision_service.get_vision_status()
+        # 更新 tool_context 中的状态
+        ctx.set_vision_state(
+            enabled=status["available"],
+            running=status["running"],
+            port=status["port"] if status["port"] > 0 else get_config().vision_port,
+        )
+        # 返回状态给前端
+        response = json.dumps({
+            "type": MessageType.VISION_STATUS,
+            "data": {
+                "available": status["available"],
+                "running": status["running"],
+                "port": status["port"] if status["port"] > 0 else get_config().vision_port,
+                "pid": status["pid"],
+            },
+            "timestamp": __import__("time").time(),
+        }, ensure_ascii=False)
+        for ws in self._connections:
+            try:
+                await ws.send(response)
+            except Exception as e:
+                logger.warning(f"[AgentWSManager] vision 状态发送失败: {e}")
+        logger.info(f"[WS] 📤 vision 状态: {status}")
+
+    async def _handle_vision_start(self, data: dict) -> None:
+        """处理启动 vision 服务请求（异步，不阻塞事件循环）"""
+        port = data.get("port", get_config().vision_port)
+        logger.info(f"[WS] 🚀 收到启动 vision 请求，端口: {port}")
+
+        # 立刻回复 vision:start 表示"正在启动"，不阻塞
+        pending_response = json.dumps({
+            "type": MessageType.VISION_START,
+            "data": {
+                "success": None,
+                "message": "正在启动...",
+                "port": port,
+                "pid": None,
+            },
+            "timestamp": __import__("time").time(),
+        }, ensure_ascii=False)
+        for ws in self._connections:
+            try:
+                await ws.send(pending_response)
+            except Exception as e:
+                logger.warning(f"[AgentWSManager] vision start pending 发送失败: {e}")
+
+        # 后台异步启动（不阻塞事件循环）
+        result = await vision_service.start_vision_service_async(port=port)
+        
+        if result["success"]:
+            # 更新配置
+            config = get_config()
+            config.vision_enabled = True
+            config.vision_port = port
+            # 更新 tool_context
+            ctx.set_vision_state(enabled=True, running=True, port=port)
+            # 持久化到 settings.json
+            self._save_vision_config(True, port)
+        else:
+            ctx.set_vision_state(enabled=True, running=False, port=port)
+
+        # 返回最终结果
+        response = json.dumps({
+            "type": MessageType.VISION_START,
+            "data": result,
+            "timestamp": __import__("time").time(),
+        }, ensure_ascii=False)
+        for ws in self._connections:
+            try:
+                await ws.send(response)
+            except Exception as e:
+                logger.warning(f"[AgentWSManager] vision start 发送失败: {e}")
+
+        # 广播状态变化
+        await self._broadcast_vision_changed()
+
+    async def _handle_vision_stop(self) -> None:
+        """处理停止 vision 服务请求"""
+        logger.info("[WS] 🛑 收到停止 vision 请求")
+
+        result = vision_service.stop_vision_service()
+        
+        if result["success"]:
+            # 更新配置
+            config = get_config()
+            config.vision_enabled = False
+            # 更新 tool_context
+            ctx.set_vision_state(enabled=False, running=False, port=config.vision_port)
+            # 持久化到 settings.json
+            self._save_vision_config(False, config.vision_port)
+
+        # 返回结果
+        response = json.dumps({
+            "type": MessageType.VISION_STOP,
+            "data": result,
+            "timestamp": __import__("time").time(),
+        }, ensure_ascii=False)
+        for ws in self._connections:
+            try:
+                await ws.send(response)
+            except Exception as e:
+                logger.warning(f"[AgentWSManager] vision stop 发送失败: {e}")
+
+        # 广播状态变化
+        await self._broadcast_vision_changed()
+
+    async def _handle_vision_port(self, data: dict) -> None:
+        """处理更新端口配置请求"""
+        port = data.get("port", 8080)
+        logger.info(f"[WS] 🔌 更新 vision 端口: {port}")
+
+        config = get_config()
+        config.vision_port = port
+        # 持久化
+        self._save_vision_config(config.vision_enabled, port)
+
+        response = json.dumps({
+            "type": MessageType.VISION_PORT,
+            "data": {"success": True, "port": port},
+            "timestamp": __import__("time").time(),
+        }, ensure_ascii=False)
+        for ws in self._connections:
+            try:
+                await ws.send(response)
+            except Exception as e:
+                logger.warning(f"[AgentWSManager] vision port 发送失败: {e}")
+
+    async def _broadcast_vision_changed(self) -> None:
+        """广播 vision 状态变化到前端"""
+        status = vision_service.get_vision_status()
+        response = json.dumps({
+            "type": MessageType.VISION_CHANGED,
+            "data": {
+                "available": status["available"],
+                "running": status["running"],
+                "port": status["port"] if status["port"] > 0 else get_config().vision_port,
+                "pid": status["pid"],
+            },
+            "timestamp": __import__("time").time(),
+        }, ensure_ascii=False)
+        for ws in self._connections:
+            try:
+                await ws.send(response)
+            except Exception as e:
+                logger.warning(f"[AgentWSManager] vision changed 发送失败: {e}")
+
+    def _save_vision_config(self, enabled: bool, port: int) -> None:
+        """保存 vision 配置到 settings.json"""
+        try:
+            config = get_config()
+            settings_path = config.settings_file_path
+            if settings_path.exists():
+                settings = json.loads(settings_path.read_text())
+            else:
+                settings = {}
+
+            # 确保 taskAgent 段存在
+            if "taskAgent" not in settings:
+                settings["taskAgent"] = {}
+
+            settings["taskAgent"]["visionEnabled"] = enabled
+            settings["taskAgent"]["visionPort"] = port
+
+            settings_path.write_text(
+                json.dumps(settings, indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            logger.info(f"[Config] Vision 配置已保存: enabled={enabled}, port={port}")
+        except Exception as e:
+            logger.warning(f"[Config] Vision 配置保存失败: {e}")
 
 
 # ===== 全局实例 =====
