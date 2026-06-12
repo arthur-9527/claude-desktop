@@ -35,10 +35,24 @@ _vision_running: bool = False
 
 
 def _skill_dir() -> Optional[Path]:
-    """获取 vision skill 目录路径"""
-    skills_dir = Path(__file__).parent / ".claude" / "skills" / "vision" / "ui-tars"
+    """获取 vision skill 目录路径
+
+    优先级：
+    1. CLAUDE_CONFIG_DIR 环境变量（打包后由 Electron 注入）
+    2. __file__ 相对路径（开发环境）
+    """
+    # 优先使用 CLAUDE_CONFIG_DIR 环境变量（打包后由 Electron 注入）
+    config_dir = os.getenv("CLAUDE_CONFIG_DIR")
+    if config_dir:
+        skills_dir = Path(config_dir) / "skills" / "vision" / "ui-tars-vision"
+        if skills_dir.exists():
+            return skills_dir
+
+    # 开发环境回退
+    skills_dir = Path(__file__).parent / ".claude" / "skills" / "vision" / "ui-tars-vision"
     if skills_dir.exists():
         return skills_dir
+
     return None
 
 
