@@ -164,6 +164,44 @@ class SkillManager:
         except Exception as e:
             logger.warning(f"[SkillManager] 旧配置迁移失败: {e}")
 
+    # ===== 供 skill_tools.py 使用的查询方法 =====
+
+    def find_skill_by_name(self, name: str) -> Optional[Dict[str, Any]]:
+        """按名称查找 skill（从缓存）
+
+        Args:
+            name: skill 名称
+
+        Returns:
+            skill 元数据 dict，或 None
+        """
+        for s in self._skills_cache:
+            if s["name"] == name:
+                return s
+        return None
+
+    def get_skill_dir(self, name: str) -> Optional[Path]:
+        """获取 skill 目录路径
+
+        Args:
+            name: skill 名称
+
+        Returns:
+            Path 或 None
+        """
+        skill = self.find_skill_by_name(name)
+        if skill:
+            return skill.get("skill_dir")
+        return None
+
+    def get_all_skills(self) -> List[Dict[str, Any]]:
+        """获取所有 skills（不分启用状态）
+
+        Returns:
+            skills 列表
+        """
+        return self._skills_cache.copy()
+
     def reload(self) -> None:
         """重新加载"""
         self._scan_skills()

@@ -6,6 +6,8 @@ Skill MCP 工具
 - skill_view: 加载完整 skill 内容（渐进式披露 Tier 2-3）
 
 参考 new_agent/tools/skills_tool.py 的渐进式披露设计。
+
+注意：所有数据统一从 SkillManager 获取，不再维护独立缓存。
 """
 
 import json
@@ -14,44 +16,11 @@ from typing import Dict, Any
 from loguru import logger
 
 from .skill_loader import (
-    find_all_skills,
-    find_skill_by_name,
     load_skill_content,
     load_skill_file,
     format_skills_prompt,
 )
-
-# 全局 skills 缓存（启动时加载一次）
-_skills_cache: list[Dict[str, Any]] | None = None
-_skills_dir: str = ""
-
-
-def init_skills(skills_dir: str) -> list[Dict[str, Any]]:
-    """初始化 skills 缓存（启动时调用一次）
-    
-    Args:
-        skills_dir: .claude/skills/ 目录路径
-    
-    Returns:
-        所有 skills 的元数据列表
-    """
-    global _skills_cache, _skills_dir
-    _skills_dir = skills_dir
-    
-    from pathlib import Path
-    skills = find_all_skills(Path(skills_dir))
-    _skills_cache = skills
-    
-    logger.info(f"[SkillTools] 已加载 {len(skills)} 个 skills")
-    return skills
-
-
-def get_all_skills() -> list[Dict[str, Any]]:
-    """获取所有 skills（使用缓存）"""
-    global _skills_cache
-    if _skills_cache is None:
-        return []
-    return _skills_cache
+from .skill_manager import get_skill_manager_safe
 
 
 # ===== MCP 工具函数（通过 SDK @tool 装饰器注册） =====
@@ -95,19 +64,58 @@ def create_skills_mcp_server():
         return None
 
 
+def _get_manager_skills() -> list[Dict[str, Any]]:
+    """从 SkillManager 获取已启用的 skills
+    
+    Returns:
+        已启用 category 下的 skills 列表
+    """
+    manager = get_skill_manager_safe()
+    if not manager:
+        return []
+    return manager.get_enabled_skills()
+
+
+def _get_manager_all_skills() -> list[Dict[str, Any]]:
+    """从 SkillManager 获取所有 skills（不分启用状态）
+    
+    Returns:
+        所有 skills 列表
+    """
+    manager = get_skill_manager_safe()
+    if not manager:
+        return []
+    return manager.get_all_skills()
+
+
+def _get_manager_categories() -> list[str]:
+    """从 SkillManager 获取所有 category 列表
+    
+    Returns:
+        category 名称列表
+    """
+    manager = get_skill_manager_safe()
+    if not manager:
+        return []
+    return [c["name"] for c in manager.get_categories()]
+
+
 async def skills_list_handler(args: dict) -> dict:
-    """skills_list 工具处理函数"""
+    """skills_list 工具处理函数
+    
+    只返回已启用 category 下的 skills（受 skillsConfig 控制）。
+    """
     category = args.get("category")
-    skills = get_all_skills()
+    skills = _get_manager_skills()
     
     if not skills:
         return {
             "content": [{"type": "text", "text": json.dumps({
                 "success": True,
                 "skills": [],
-                "categories": [],
+                "categories": _get_manager_categories(),
                 "count": 0,
-                "message": "No skills found.",
+                "message": "No enabled skills found.",
             }, ensure_ascii=False)}]
         }
     
@@ -116,8 +124,8 @@ async def skills_list_handler(args: dict) -> dict:
     if category:
         filtered = [s for s in skills if s.get("category") == category]
     
-    # 提取分类
-    categories = sorted({s.get("category") for s in skills if s.get("category")})
+    # 提取已启用分类
+    enabled_categories = sorted({s.get("category") for s in skills if s.get("category")})
     
     # 排序
     sorted_skills = sorted(filtered, key=lambda s: (s.get("category") or "", s["name"]))
@@ -134,7 +142,7 @@ async def skills_list_handler(args: dict) -> dict:
         "content": [{"type": "text", "text": json.dumps({
             "success": True,
             "skills": result_skills,
-            "categories": categories,
+            "categories": enabled_categories,
             "count": len(result_skills),
             "hint": "Use skill_view(name) to load full content of a skill.",
         }, ensure_ascii=False)}]
@@ -156,20 +164,19 @@ async def skill_view_handler(args: dict) -> dict:
             }, ensure_ascii=False)}]
         }
     
-    if not _skills_dir:
+    manager = get_skill_manager_safe()
+    if not manager:
         return {
             "content": [{"type": "text", "text": json.dumps({
                 "success": False,
-                "error": "Skills 未初始化",
+                "error": "SkillManager 未初始化",
             }, ensure_ascii=False)}]
         }
     
-    skills_dir = Path(_skills_dir)
-    skill_info = find_skill_by_name(skills_dir, name)
+    skill_info = manager.find_skill_by_name(name)
     
     if not skill_info:
-        all_skills = get_all_skills()
-        available = [s["name"] for s in all_skills[:20]]
+        available = [s["name"] for s in manager.get_all_skills()[:20]]
         return {
             "content": [{"type": "text", "text": json.dumps({
                 "success": False,
@@ -244,7 +251,8 @@ def build_skills_system_prompt() -> str:
     Returns:
         prompt 文本
     """
-    skills = get_all_skills()
+    # 只列出已启用的 skills
+    skills = _get_manager_skills()
     if not skills:
         return ""
     

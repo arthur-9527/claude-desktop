@@ -492,13 +492,17 @@ async def _create_skill_handler(args: dict) -> dict:
             }, ensure_ascii=False)}]
         }
     
-    # 刷新 skills 缓存（使新 skill 立即生效）
+    # 刷新 SkillManager 缓存（使新 skill 立即生效）
     try:
-        from .skill_tools import init_skills
-        init_skills(_skills_dir)
-        logger.info(f"[SkillCreator] Skills 缓存已刷新")
+        from .skill_manager import get_skill_manager_safe
+        manager = get_skill_manager_safe()
+        if manager:
+            manager.reload()
+            logger.info(f"[SkillCreator] SkillManager 缓存已刷新")
+        else:
+            logger.warning(f"[SkillCreator] SkillManager 未初始化，跳过缓存刷新")
     except Exception as e:
-        logger.warning(f"[SkillCreator] 刷新 skills 缓存失败: {e}")
+        logger.warning(f"[SkillCreator] 刷新 SkillManager 缓存失败: {e}")
     
     return {
         "content": [{"type": "text", "text": json.dumps({
@@ -545,9 +549,10 @@ async def _validate_skill_handler(args: dict) -> dict:
             }, ensure_ascii=False)}]
         }
     
-    # 从 skill_tools 的缓存中查找 skill
-    from .skill_tools import get_all_skills
-    all_skills = get_all_skills()
+    # 从 SkillManager 查找 skill
+    from .skill_manager import get_skill_manager_safe
+    manager = get_skill_manager_safe()
+    all_skills = manager.get_all_skills() if manager else []
     
     # 按名称模糊匹配
     matches = [s for s in all_skills if name.lower() in s["name"].lower()]

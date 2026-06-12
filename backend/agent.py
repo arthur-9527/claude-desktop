@@ -39,7 +39,6 @@ from .models import (
 )
 from .config import get_config, TaskAgentConfig
 from .hooks import AgentHook, HookManager, LoggingHook
-from .skill_tools import init_skills, build_skills_system_prompt
 from .session_store import SessionStore, get_session_store
 from .skill_manager import init_skill_manager
 
@@ -464,14 +463,11 @@ class TaskAgent:
         # 设置环境变量
         self._config.setup_env()
         
-        # 初始化 skills（扫描 .claude/skills/ 目录）
-        skills_dir = str(self._config.skills_dir_path.absolute())
-        init_skills(skills_dir)
-        
         # 初始化 SkillManager（统一管理 skills 配置和状态）
         try:
+            skills_dir = self._config.skills_dir_path
             init_skill_manager(
-                skills_dir=self._config.skills_dir_path,
+                skills_dir=skills_dir,
                 config_dir=self._config.claude_dir_path,
             )
             logger.info("[TaskAgent] SkillManager 已初始化")
