@@ -24,6 +24,11 @@ _SERVICE_CATEGORIES: Dict[str, str] = {
     "vision": "vision_service",
 }
 
+# category 显示顺序（越靠前越优先）
+_CATEGORY_ORDER: List[str] = [
+    "vision", "desktop", "web", "html", "document", "data", "visualization", "meta",
+]
+
 # category 显示名称
 _CATEGORY_LABELS: Dict[str, str] = {
     "vision": "视觉模型",
@@ -188,9 +193,10 @@ class SkillManager:
             if cat:
                 cats_in_skills.add(cat)
 
-        # 按显示名称排序
-        known = [k for k in _CATEGORY_LABELS if k in cats_in_skills]
-        known.sort(key=lambda k: _CATEGORY_LABELS.get(k, k))
+        # 按 _CATEGORY_ORDER 排序（vision 排最前面），未知的放最后
+        known = [k for k in _CATEGORY_ORDER if k in cats_in_skills]
+        unknown = [k for k in cats_in_skills if k not in _CATEGORY_ORDER]
+        known.extend(sorted(unknown))
 
         result = []
         for cat_name in known:

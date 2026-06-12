@@ -301,7 +301,13 @@ export function SettingsPanel() {
     }
   };
 
-  const hasConfigSkills = skillConfigs.length > 0;
+  // 获取某个 category 下需要配置的 skills
+  const getSkillsForCategory = useCallback(
+    (catName: string): SkillConfigItem[] => {
+      return skillConfigs.filter((s) => s.category === catName);
+    },
+    [skillConfigs]
+  );
 
   return (
     <div className="settings-panel open">
@@ -324,116 +330,112 @@ export function SettingsPanel() {
           </div>
         )}
 
-        {categories.map((cat) => (
-          <div key={cat.name} className="settings-section" style={{ marginBottom: 16 }}>
-            {/* 主卡片 */}
-            <div className="settings-item" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
-              {/* 头部：名称 + 开关 */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                <div className="settings-item-label">
-                  <span style={{ fontWeight: 500 }}>{cat.label}</span>
-                  <span style={{ color: '#888', fontSize: 11, marginLeft: 6 }}>
-                    ({cat.skill_count} 个 skill)
-                  </span>
+        {categories.map((cat) => {
+          const catSkills = getSkillsForCategory(cat.name);
+
+          return (
+            <div key={cat.name} className="settings-section" style={{ marginBottom: 16 }}>
+              {/* Category 卡片 */}
+              <div className="settings-item" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+                {/* 头部：名称 + 开关 */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                  <div className="settings-item-label">
+                    <span style={{ fontWeight: 500 }}>{cat.label}</span>
+                    <span style={{ color: '#888', fontSize: 11, marginLeft: 6 }}>
+                      ({cat.skill_count} 个 skill)
+                    </span>
+                  </div>
+                  <button
+                    className={`toggle-btn ${cat.is_service ? (cat.service_status?.running ? 'active' : '') : cat.enabled ? 'active' : ''}`}
+                    onClick={() => handleToggle(cat)}
+                    disabled={loading[cat.name]}
+                  >
+                    {loading[cat.name]
+                      ? '...'
+                      : cat.is_service
+                        ? cat.service_status?.running
+                          ? '停止'
+                          : '启动'
+                        : cat.enabled
+                          ? '已启用'
+                          : '已禁用'}
+                  </button>
                 </div>
-                <button
-                  className={`toggle-btn ${cat.is_service ? (cat.service_status?.running ? 'active' : '') : cat.enabled ? 'active' : ''}`}
-                  onClick={() => handleToggle(cat)}
-                  disabled={loading[cat.name]}
-                >
-                  {loading[cat.name]
-                    ? '...'
-                    : cat.is_service
-                      ? cat.service_status?.running
-                        ? '停止'
-                        : '启动'
-                      : cat.enabled
-                        ? '已启用'
-                        : '已禁用'}
-                </button>
-              </div>
 
-              {/* 描述 */}
-              <div style={{ fontSize: 11, color: '#999', lineHeight: 1.5 }}>
-                {cat.description}
-              </div>
-
-              {/* 服务型：端口配置 */}
-              {cat.is_service && cat.config?.port !== undefined && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
-                  <span style={{ fontSize: 12, color: '#ccc' }}>端口:</span>
-                  <input
-                    type="number"
-                    className="port-input"
-                    value={portValues[cat.name] || (cat.config.port as number)}
-                    onChange={(e) =>
-                      handlePortChange(cat.name, parseInt(e.target.value) || 8080)
-                    }
-                    min={1024}
-                    max={65535}
-                    disabled={cat.service_status?.running}
-                    style={{ width: 80 }}
-                  />
-                  {cat.service_status?.running ? (
-                    <span className="status-badge running">● 运行中</span>
-                  ) : (
-                    <span className="status-badge stopped">○ 已停止</span>
-                  )}
+                {/* 描述 */}
+                <div style={{ fontSize: 11, color: '#999', lineHeight: 1.5 }}>
+                  {cat.description}
                 </div>
-              )}
-            </div>
-          </div>
-        ))}
 
-        {/* ===== Skill 级别配置区域 ===== */}
-        {hasConfigSkills && (
-          <div className="settings-section" style={{ marginBottom: 16 }}>
-            <div className="settings-item" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
-              <div style={{ fontSize: 13, color: '#ccc', fontWeight: 500, marginBottom: 8, paddingBottom: 6, borderBottom: '1px solid #333' }}>
-                技能配置
-              </div>
-
-              {skillConfigs.map((skill) => {
-                const formValues = skillFormValues[skill.name] || {};
-                const fields = Object.entries(skill.config);
-
-                return (
-                  <div key={skill.name} style={{ marginBottom: 12, padding: '8px 0', borderBottom: '1px solid #2a2a2a' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                      <div>
-                        <span style={{ fontWeight: 500, fontSize: 13 }}>{skill.name}</span>
-                        <span style={{ color: '#888', fontSize: 11, marginLeft: 6 }}>
-                          ({skill.category})
-                        </span>
-                      </div>
-                      <button
-                        className={`toggle-btn ${skillSaving[skill.name] ? '' : 'active'}`}
-                        style={{ fontSize: 11, padding: '2px 10px', minWidth: 50 }}
-                        onClick={() => handleSkillSave(skill)}
-                        disabled={skillSaving[skill.name]}
-                      >
-                        {skillSaving[skill.name] ? '保存中...' : '保存'}
-                      </button>
-                    </div>
-
-                    {skill.description && (
-                      <div style={{ fontSize: 11, color: '#999', marginBottom: 4 }}>{skill.description}</div>
-                    )}
-
-                    {fields.map(([fieldName, fieldSchema]) =>
-                      renderSkillConfigField(
-                        skill.name,
-                        fieldName,
-                        fieldSchema as ConfigSchemaField,
-                        formValues[fieldName]
-                      )
+                {/* 服务型：端口配置 */}
+                {cat.is_service && cat.config?.port !== undefined && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
+                    <span style={{ fontSize: 12, color: '#ccc' }}>端口:</span>
+                    <input
+                      type="number"
+                      className="port-input"
+                      value={portValues[cat.name] || (cat.config.port as number)}
+                      onChange={(e) =>
+                        handlePortChange(cat.name, parseInt(e.target.value) || 8080)
+                      }
+                      min={1024}
+                      max={65535}
+                      disabled={cat.service_status?.running}
+                      style={{ width: 80 }}
+                    />
+                    {cat.service_status?.running ? (
+                      <span className="status-badge running">● 运行中</span>
+                    ) : (
+                      <span className="status-badge stopped">○ 已停止</span>
                     )}
                   </div>
-                );
-              })}
+                )}
+
+                {/* ===== 子 Skill 配置 ===== */}
+                {catSkills.length > 0 && (
+                  <div style={{ marginTop: 12, borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: 8 }}>
+                    {catSkills.map((skill) => {
+                      const formValues = skillFormValues[skill.name] || {};
+                      const fields = Object.entries(skill.config);
+
+                      return (
+                        <div key={skill.name} style={{ marginBottom: 8, padding: '8px 10px', background: 'rgba(255,255,255,0.02)', borderRadius: 8 }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                            <div>
+                              <span style={{ fontWeight: 500, fontSize: 13 }}>{skill.name}</span>
+                              {skill.description && (
+                                <span style={{ color: '#999', fontSize: 11, marginLeft: 6 }}>
+                                  {skill.description}
+                                </span>
+                              )}
+                            </div>
+                            <button
+                              className={`toggle-btn ${skillSaving[skill.name] ? '' : 'active'}`}
+                              style={{ fontSize: 11, padding: '2px 10px', minWidth: 50 }}
+                              onClick={() => handleSkillSave(skill)}
+                              disabled={skillSaving[skill.name]}
+                            >
+                              {skillSaving[skill.name] ? '保存中...' : '保存'}
+                            </button>
+                          </div>
+
+                          {fields.map(([fieldName, fieldSchema]) =>
+                            renderSkillConfigField(
+                              skill.name,
+                              fieldName,
+                              fieldSchema as ConfigSchemaField,
+                              formValues[fieldName]
+                            )
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })}
 
         {errorMsg && <div className="settings-error">{errorMsg}</div>}
       </div>
