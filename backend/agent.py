@@ -41,6 +41,7 @@ from .config import get_config, TaskAgentConfig
 from .hooks import AgentHook, HookManager, LoggingHook
 from .skill_tools import init_skills, build_skills_system_prompt
 from .session_store import SessionStore, get_session_store
+from .skill_manager import init_skill_manager
 
 
 class SessionClient:
@@ -466,6 +467,16 @@ class TaskAgent:
         # 初始化 skills（扫描 .claude/skills/ 目录）
         skills_dir = str(self._config.skills_dir_path.absolute())
         init_skills(skills_dir)
+        
+        # 初始化 SkillManager（统一管理 skills 配置和状态）
+        try:
+            init_skill_manager(
+                skills_dir=self._config.skills_dir_path,
+                config_dir=self._config.claude_dir_path,
+            )
+            logger.info("[TaskAgent] SkillManager 已初始化")
+        except Exception as e:
+            logger.warning(f"[TaskAgent] SkillManager 初始化失败: {e}")
         
         # 添加默认日志钩子
         self._hooks.add_hook(LoggingHook())

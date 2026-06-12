@@ -45,6 +45,7 @@ backend/.claude/session-env/
 backend/.claude/shell-snapshots/
 backend/.claude/telemetry/
 backend/.claude/skills/vision/
+backend\.claude\model_cache\capabilities.json
 
 # python
 __pycache__/

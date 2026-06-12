@@ -25,9 +25,8 @@ from .message_types import (
     TaskResultData,
 )
 from .image_cache import get_image_cache
-from . import vision_service
-from . import tool_context as ctx
 from .config import get_config, reload_config
+from .skill_manager import init_skill_manager, get_skill_manager, get_skill_manager_safe
 
 # 导入 MessageType 用于消息路由
 from .message_types import MessageType
@@ -407,18 +406,21 @@ class AgentWSManager:
                     self._on_approval_response(msg_data)
                 return
             
-            # 处理 Vision 服务消息（内置路由，无需注册）
-            if msg_type == MessageType.VISION_STATUS:
-                await self._handle_vision_status()
+            # 处理 Skills 管理消息（通用路由，统一管理所有 skills）
+            if msg_type == MessageType.SKILLS_LIST:
+                await self._handle_skills_list()
                 return
-            elif msg_type == MessageType.VISION_START:
-                await self._handle_vision_start(msg_data)
+            elif msg_type == MessageType.SKILLS_TOGGLE:
+                await self._handle_skills_toggle(msg_data)
                 return
-            elif msg_type == MessageType.VISION_STOP:
-                await self._handle_vision_stop()
+            elif msg_type == MessageType.SKILLS_CONFIG:
+                await self._handle_skills_config(msg_data)
                 return
-            elif msg_type == MessageType.VISION_PORT:
-                await self._handle_vision_port(msg_data)
+            elif msg_type == MessageType.SKILLS_START:
+                await self._handle_skills_start(msg_data)
+                return
+            elif msg_type == MessageType.SKILLS_STOP:
+                await self._handle_skills_stop(msg_data)
                 return
 
             # 调用注册的处理器
@@ -434,181 +436,275 @@ class AgentWSManager:
         except Exception as e:
             logger.exception(f"[AgentWSManager] 消息处理异常: {e}")
 
-    # ===== Vision 服务消息处理 =====
+    # ===== Skills 通用消息处理 =====
 
-    async def _handle_vision_status(self) -> None:
-        """处理 vision 状态查询"""
-        status = vision_service.get_vision_status()
-        # 更新 tool_context 中的状态
-        ctx.set_vision_state(
-            enabled=status["available"],
-            running=status["running"],
-            port=status["port"] if status["port"] > 0 else get_config().vision_port,
-        )
-        # 返回状态给前端
-        response = json.dumps({
-            "type": MessageType.VISION_STATUS,
-            "data": {
-                "available": status["available"],
-                "running": status["running"],
-                "port": status["port"] if status["port"] > 0 else get_config().vision_port,
-                "pid": status["pid"],
-            },
-            "timestamp": __import__("time").time(),
-        }, ensure_ascii=False)
-        for ws in self._connections:
-            try:
-                await ws.send(response)
-            except Exception as e:
-                logger.warning(f"[AgentWSManager] vision 状态发送失败: {e}")
-        logger.info(f"[WS] 📤 vision 状态: {status}")
-
-    async def _handle_vision_start(self, data: dict) -> None:
-        """处理启动 vision 服务请求（异步，不阻塞事件循环）"""
-        port = data.get("port", get_config().vision_port)
-        logger.info(f"[WS] 🚀 收到启动 vision 请求，端口: {port}")
-
-        # 立刻回复 vision:start 表示"正在启动"，不阻塞
-        pending_response = json.dumps({
-            "type": MessageType.VISION_START,
-            "data": {
-                "success": None,
-                "message": "正在启动...",
-                "port": port,
-                "pid": None,
-            },
-            "timestamp": __import__("time").time(),
-        }, ensure_ascii=False)
-        for ws in self._connections:
-            try:
-                await ws.send(pending_response)
-            except Exception as e:
-                logger.warning(f"[AgentWSManager] vision start pending 发送失败: {e}")
-
-        # 后台异步启动（不阻塞事件循环）
-        result = await vision_service.start_vision_service_async(port=port)
+    async def _handle_skills_list(self) -> None:
+        """处理 skills 列表请求
         
-        if result["success"]:
-            # 更新配置
-            config = get_config()
-            config.vision_enabled = True
-            config.vision_port = port
-            # 更新 tool_context
-            ctx.set_vision_state(enabled=True, running=True, port=port)
-            # 持久化到 settings.json
-            self._save_vision_config(True, port)
-        else:
-            ctx.set_vision_state(enabled=True, running=False, port=port)
-
-        # 返回最终结果
-        response = json.dumps({
-            "type": MessageType.VISION_START,
-            "data": result,
-            "timestamp": __import__("time").time(),
-        }, ensure_ascii=False)
-        for ws in self._connections:
-            try:
-                await ws.send(response)
-            except Exception as e:
-                logger.warning(f"[AgentWSManager] vision start 发送失败: {e}")
-
-        # 广播状态变化
-        await self._broadcast_vision_changed()
-
-    async def _handle_vision_stop(self) -> None:
-        """处理停止 vision 服务请求"""
-        logger.info("[WS] 🛑 收到停止 vision 请求")
-
-        result = vision_service.stop_vision_service()
-        
-        if result["success"]:
-            # 更新配置
-            config = get_config()
-            config.vision_enabled = False
-            # 更新 tool_context
-            ctx.set_vision_state(enabled=False, running=False, port=config.vision_port)
-            # 持久化到 settings.json
-            self._save_vision_config(False, config.vision_port)
-
-        # 返回结果
-        response = json.dumps({
-            "type": MessageType.VISION_STOP,
-            "data": result,
-            "timestamp": __import__("time").time(),
-        }, ensure_ascii=False)
-        for ws in self._connections:
-            try:
-                await ws.send(response)
-            except Exception as e:
-                logger.warning(f"[AgentWSManager] vision stop 发送失败: {e}")
-
-        # 广播状态变化
-        await self._broadcast_vision_changed()
-
-    async def _handle_vision_port(self, data: dict) -> None:
-        """处理更新端口配置请求"""
-        port = data.get("port", 8080)
-        logger.info(f"[WS] 🔌 更新 vision 端口: {port}")
-
-        config = get_config()
-        config.vision_port = port
-        # 持久化
-        self._save_vision_config(config.vision_enabled, port)
-
-        response = json.dumps({
-            "type": MessageType.VISION_PORT,
-            "data": {"success": True, "port": port},
-            "timestamp": __import__("time").time(),
-        }, ensure_ascii=False)
-        for ws in self._connections:
-            try:
-                await ws.send(response)
-            except Exception as e:
-                logger.warning(f"[AgentWSManager] vision port 发送失败: {e}")
-
-    async def _broadcast_vision_changed(self) -> None:
-        """广播 vision 状态变化到前端"""
-        status = vision_service.get_vision_status()
-        response = json.dumps({
-            "type": MessageType.VISION_CHANGED,
-            "data": {
-                "available": status["available"],
-                "running": status["running"],
-                "port": status["port"] if status["port"] > 0 else get_config().vision_port,
-                "pid": status["pid"],
-            },
-            "timestamp": __import__("time").time(),
-        }, ensure_ascii=False)
-        for ws in self._connections:
-            try:
-                await ws.send(response)
-            except Exception as e:
-                logger.warning(f"[AgentWSManager] vision changed 发送失败: {e}")
-
-    def _save_vision_config(self, enabled: bool, port: int) -> None:
-        """保存 vision 配置到 settings.json"""
+        返回所有 categories 的元数据、配置状态和运行时状态。
+        前端根据此信息动态渲染设置面板。
+        """
         try:
-            config = get_config()
-            settings_path = config.settings_file_path
-            if settings_path.exists():
-                settings = json.loads(settings_path.read_text())
-            else:
-                settings = {}
+            manager = get_skill_manager_safe()
+            if not manager:
+                config = get_config()
+                init_skill_manager(
+                    skills_dir=config.skills_dir_path,
+                    config_dir=config.claude_dir_path,
+                )
+                manager = get_skill_manager()
 
-            # 确保 taskAgent 段存在
-            if "taskAgent" not in settings:
-                settings["taskAgent"] = {}
+            categories = manager.get_categories_with_status()
 
-            settings["taskAgent"]["visionEnabled"] = enabled
-            settings["taskAgent"]["visionPort"] = port
+            response = json.dumps({
+                "type": MessageType.SKILLS_LIST,
+                "data": {"skills": categories},
+                "timestamp": __import__("time").time(),
+            }, ensure_ascii=False)
+            for ws in self._connections:
+                try:
+                    await ws.send(response)
+                except Exception as e:
+                    logger.warning(f"[AgentWSManager] skills list 发送失败: {e}")
 
-            settings_path.write_text(
-                json.dumps(settings, indent=2, ensure_ascii=False),
-                encoding="utf-8",
-            )
-            logger.info(f"[Config] Vision 配置已保存: enabled={enabled}, port={port}")
+            logger.info(f"[WS] 📤 categories 列表: {len(categories)} 个")
         except Exception as e:
-            logger.warning(f"[Config] Vision 配置保存失败: {e}")
+            logger.exception(f"[WS] categories 列表获取失败: {e}")
+
+    async def _handle_skills_toggle(self, data: dict) -> None:
+        """处理 category 启用/禁用
+        
+        Args:
+            data: {"name": str, "enabled": bool}
+        """
+        try:
+            cat_name = data.get("name", "")
+            enabled = data.get("enabled", False)
+
+            if not cat_name:
+                logger.warning("[WS] skills:toggle 缺少 name 参数")
+                return
+
+            manager = get_skill_manager_safe()
+            if not manager:
+                logger.warning("[WS] SkillManager 未初始化")
+                return
+
+            logger.info(f"[WS] 🔄 skills:toggle: {cat_name} → {'启用' if enabled else '禁用'}")
+
+            # 更新配置
+            manager.set_category_enabled(cat_name, enabled)
+
+            # 构建响应数据
+            response_data = {
+                "name": cat_name,
+                "enabled": enabled,
+                "success": True,
+            }
+
+            # 如果是服务型 category，同步启动/停止服务
+            if manager.is_service_category(cat_name):
+                if enabled:
+                    result = manager.start_service(cat_name)
+                else:
+                    result = manager.stop_service(cat_name)
+                response_data["service_result"] = result
+
+            # 发送响应到前端
+            response = json.dumps({
+                "type": MessageType.SKILLS_TOGGLE,
+                "data": response_data,
+                "timestamp": __import__("time").time(),
+            }, ensure_ascii=False)
+            for ws in self._connections:
+                try:
+                    await ws.send(response)
+                except Exception as e:
+                    logger.warning(f"[AgentWSManager] skills toggle 发送失败: {e}")
+
+            # 广播状态变化
+            await self._broadcast_skills_changed()
+
+        except Exception as e:
+            logger.exception(f"[WS] skills:toggle 处理失败: {e}")
+
+    async def _handle_skills_config(self, data: dict) -> None:
+        """处理 category 配置更新
+        
+        Args:
+            data: {"name": str, "config": {"key": value, ...}}
+        """
+        try:
+            cat_name = data.get("name", "")
+            config = data.get("config", {})
+
+            if not cat_name:
+                logger.warning("[WS] skills:config 缺少 name 参数")
+                return
+
+            manager = get_skill_manager_safe()
+            if not manager:
+                logger.warning("[WS] SkillManager 未初始化")
+                return
+
+            logger.info(f"[WS] 🔧 skills:config: {cat_name}, config={config}")
+
+            manager.set_category_config(cat_name, config)
+
+            response = json.dumps({
+                "type": MessageType.SKILLS_CONFIG,
+                "data": {"success": True, "name": cat_name},
+                "timestamp": __import__("time").time(),
+            }, ensure_ascii=False)
+            for ws in self._connections:
+                try:
+                    await ws.send(response)
+                except Exception as e:
+                    logger.warning(f"[AgentWSManager] skills config 发送失败: {e}")
+
+        except Exception as e:
+            logger.exception(f"[WS] skills:config 处理失败: {e}")
+
+    async def _handle_skills_start(self, data: dict) -> None:
+        """处理启动服务型 category 请求
+        
+        Args:
+            data: {"name": str, "config": {"port": 8889, ...}}
+        """
+        try:
+            cat_name = data.get("name", "")
+            cat_config = data.get("config", {})
+
+            if not cat_name:
+                logger.warning("[WS] skills:start 缺少 name 参数")
+                return
+
+            manager = get_skill_manager_safe()
+            if not manager:
+                logger.warning("[WS] SkillManager 未初始化")
+                return
+
+            if not manager.is_service_category(cat_name):
+                logger.warning(f"[WS] {cat_name} 不是服务型 category")
+                return
+
+            logger.info(f"[WS] 🚀 skills:start: {cat_name}, config={cat_config}")
+
+            # 更新配置中的端口等参数
+            for key, value in cat_config.items():
+                manager.set_category_config_value(cat_name, key, value)
+
+            # 发送"正在启动"状态
+            pending = json.dumps({
+                "type": MessageType.SKILLS_START,
+                "data": {
+                    "name": cat_name,
+                    "success": None,
+                    "message": "正在启动...",
+                },
+                "timestamp": __import__("time").time(),
+            }, ensure_ascii=False)
+            for ws in self._connections:
+                try:
+                    await ws.send(pending)
+                except Exception as e:
+                    logger.warning(f"[AgentWSManager] skills start pending 发送失败: {e}")
+
+            result = manager.start_service(cat_name)
+
+            if result.get("success"):
+                manager.set_category_enabled(cat_name, True)
+
+            response = json.dumps({
+                "type": MessageType.SKILLS_START,
+                "data": {
+                    "name": cat_name,
+                    **result,
+                },
+                "timestamp": __import__("time").time(),
+            }, ensure_ascii=False)
+            for ws in self._connections:
+                try:
+                    await ws.send(response)
+                except Exception as e:
+                    logger.warning(f"[AgentWSManager] skills start 发送失败: {e}")
+
+            await self._broadcast_skills_changed()
+
+        except Exception as e:
+            logger.exception(f"[WS] skills:start 处理失败: {e}")
+
+    async def _handle_skills_stop(self, data: dict) -> None:
+        """处理停止服务型 category 请求
+        
+        Args:
+            data: {"name": str}
+        """
+        try:
+            cat_name = data.get("name", "")
+
+            if not cat_name:
+                logger.warning("[WS] skills:stop 缺少 name 参数")
+                return
+
+            manager = get_skill_manager_safe()
+            if not manager:
+                logger.warning("[WS] SkillManager 未初始化")
+                return
+
+            if not manager.is_service_category(cat_name):
+                logger.warning(f"[WS] {cat_name} 不是服务型 category")
+                return
+
+            logger.info(f"[WS] 🛑 skills:stop: {cat_name}")
+
+            result = manager.stop_service(cat_name)
+
+            if result.get("success"):
+                manager.set_category_enabled(cat_name, False)
+
+            response = json.dumps({
+                "type": MessageType.SKILLS_STOP,
+                "data": {
+                    "name": cat_name,
+                    **result,
+                },
+                "timestamp": __import__("time").time(),
+            }, ensure_ascii=False)
+            for ws in self._connections:
+                try:
+                    await ws.send(response)
+                except Exception as e:
+                    logger.warning(f"[AgentWSManager] skills stop 发送失败: {e}")
+
+            await self._broadcast_skills_changed()
+
+        except Exception as e:
+            logger.exception(f"[WS] skills:stop 处理失败: {e}")
+
+    async def _broadcast_skills_changed(self) -> None:
+        """广播 skills 状态变化到前端"""
+        try:
+            manager = get_skill_manager_safe()
+            if not manager:
+                return
+
+            categories = manager.get_categories_with_status()
+
+            response = json.dumps({
+                "type": MessageType.SKILLS_CHANGED,
+                "data": {"skills": categories},
+                "timestamp": __import__("time").time(),
+            }, ensure_ascii=False)
+            for ws in self._connections:
+                try:
+                    await ws.send(response)
+                except Exception as e:
+                    logger.warning(f"[AgentWSManager] skills changed 发送失败: {e}")
+
+            logger.info(f"[WS] 📤 skills 状态已广播")
+        except Exception as e:
+            logger.warning(f"[AgentWSManager] skills changed 广播失败: {e}")
 
 
 # ===== 全局实例 =====

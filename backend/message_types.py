@@ -57,12 +57,13 @@ class MessageType:
     SESSION_RENAME = "session:rename"      # 重命名会话
     SESSION_TAG = "session:tag"            # 标记会话
 
-    # Vision 服务管理
-    VISION_STATUS = "vision:status"                 # 查询 vision 状态
-    VISION_START = "vision:start"                   # 启动 vision 服务
-    VISION_STOP = "vision:stop"                     # 停止 vision 服务
-    VISION_CHANGED = "vision:changed"               # vision 状态变化通知
-    VISION_PORT = "vision:port"                     # 更新端口配置
+    # Skills 管理（统一管理所有 skills 的配置和状态）
+    SKILLS_LIST = "skills:list"                 # 获取 skills 列表（含配置和状态）
+    SKILLS_TOGGLE = "skills:toggle"             # 启用/禁用 skill
+    SKILLS_CONFIG = "skills:config"             # 更新 skill 配置
+    SKILLS_START = "skills:start"               # 启动服务型 skill
+    SKILLS_STOP = "skills:stop"                 # 停止服务型 skill
+    SKILLS_CHANGED = "skills:changed"           # skill 状态变化通知
 
     # 桌面控制
     DESKTOP_SCREENSHOT = "desktop:screenshot"       # 截图

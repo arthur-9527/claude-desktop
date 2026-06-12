@@ -71,9 +71,8 @@ class TaskAgentConfig:
     auto_approve_tools: bool = False  # 自动批准工具调用
     approval_timeout: float = 60.0     # 审批超时（秒）
 
-    # ===== Vision 服务配置 =====
-    vision_enabled: bool = False       # 是否启用视觉服务
-    vision_port: int = 8889            # llama-server 端口（默认 8889）
+    # ===== Skills 配置 =====
+    skills_config: Dict[str, Any] = field(default_factory=dict)  # skills 启用/禁用/参数配置
     
     def __post_init__(self):
         """初始化后加载配置"""
@@ -210,11 +209,9 @@ class TaskAgentConfig:
             if agent_settings.get("autoApproveTools") is not None:
                 self.auto_approve_tools = agent_settings["autoApproveTools"]
             
-            # 读取 vision 配置
-            if agent_settings.get("visionEnabled") is not None:
-                self.vision_enabled = agent_settings["visionEnabled"]
-            if agent_settings.get("visionPort") is not None:
-                self.vision_port = agent_settings["visionPort"]
+            # 读取 skillsConfig（SkillManager 统一管理）
+            if agent_settings.get("skillsConfig") is not None:
+                self.skills_config = agent_settings["skillsConfig"]
                 
         except (json.JSONDecodeError, IOError) as e:
             # 配置文件解析失败，使用默认值
@@ -338,20 +335,25 @@ class TaskAgentConfig:
             prompt_parts.append(preferences_prompt)
             logger.info(f"[Config] 已加载 preferences.md ({len(preferences_prompt)} 字符)")
         
-        # 注入 skills 系统提示
-        skills_prompt = self._build_skills_prompt()
-        if skills_prompt:
-            prompt_parts.append(skills_prompt)
-        
-        # 注入 vision 状态提示词（如果 vision 服务已开启）
+        # 注入 skills 系统提示（使用 SkillManager 动态构建）
         try:
-            from .tool_context import build_vision_prompt
-            vision_prompt = build_vision_prompt()
-            if vision_prompt:
-                prompt_parts.append(vision_prompt)
-                logger.info(f"[Config] 已注入 vision 提示词 ({len(vision_prompt)} 字符)")
+            from .skill_manager import get_skill_manager_safe, init_skill_manager
+            manager = get_skill_manager_safe()
+            if not manager:
+                # 首次初始化：扫描 skills 目录，加载配置
+                manager = init_skill_manager(
+                    skills_dir=self.skills_dir_path,
+                    config_dir=self.claude_dir_path,
+                )
+            skills_prompt = manager.build_skills_prompt()
+            if skills_prompt:
+                prompt_parts.append(skills_prompt)
+                logger.info(f"[Config] 已注入 skills 提示词 ({len(skills_prompt)} 字符, {len(manager.get_enabled_skills())} 个 skills)")
         except Exception as e:
-            logger.warning(f"[Config] vision 提示词注入失败: {e}")
+            logger.warning(f"[Config] Skills 提示词注入失败: {e}")
+        
+        # （兼容）旧版 vision 提示词 - 不再使用
+        # vision 提示词已由 SkillManager 统一处理
         
         if prompt_parts:
             options["system_prompt"] = {
