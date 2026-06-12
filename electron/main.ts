@@ -195,22 +195,68 @@ function startBackend(): Promise<void> {
 }
 
 function stopBackend(): void {
-  if (backendProcess && !backendProcess.killed) {
-    log('INFO', '[Main] Stopping backend...');
-    try {
-      if (process.platform === 'win32') {
-        // Windows: 使用 taskkill 强制杀死进程树（解决子进程残留问题）
-        const pid = backendProcess.pid;
-        if (pid) {
-          spawn('taskkill', ['/pid', String(pid), '/f', '/t']);
-        }
-      } else {
+  // 即使 backendProcess 为空，也要尝试清理可能残留的进程
+  if (process.platform === 'win32') {
+    // 1. 先尝试优雅终止（给后端时间自行清理 llama-server 等子进程）
+    if (backendProcess && !backendProcess.killed) {
+      log('INFO', '[Main] Stopping backend gracefully...');
+      try {
         backendProcess.kill('SIGTERM');
+      } catch (e) {
+        log('ERROR', `[Main] Failed to send SIGTERM to backend: ${e}`);
       }
-    } catch (e) {
-      log('ERROR', `[Main] Failed to kill backend: ${e}`);
     }
+
+    // 2. 等待最多 3 秒让后端自行清理 llama-server 等子进程
+    if (backendProcess && backendProcess.exitCode === null) {
+      const startTime = Date.now();
+      const maxWait = 3000;
+      // 同步轮询等待进程退出
+      while (backendProcess && backendProcess.exitCode === null && Date.now() - startTime < maxWait) {
+        // busy-wait is acceptable here since we're in shutdown
+      }
+    }
+
+    // 3. 按进程名强制终止（不依赖进程树关系，更可靠）
+    try {
+      log('INFO', '[Main] Force killing ai-backend.exe...');
+      spawn('taskkill', ['/F', '/IM', 'ai-backend.exe'], { detached: true });
+    } catch (e) {
+      log('ERROR', `[Main] Failed to kill ai-backend.exe: ${e}`);
+    }
+
+    try {
+      log('INFO', '[Main] Force killing llama-server.exe...');
+      spawn('taskkill', ['/F', '/IM', 'llama-server.exe'], { detached: true });
+    } catch (e) {
+      log('ERROR', `[Main] Failed to kill llama-server.exe: ${e}`);
+    }
+
+    // 4. 按 PID 强制杀死进程树（兜底）
+    if (backendProcess) {
+      const pid = backendProcess.pid;
+      if (pid) {
+        try {
+          log('INFO', `[Main] Force killing process tree (PID: ${pid})...`);
+          spawn('taskkill', ['/pid', String(pid), '/f', '/t'], { detached: true });
+        } catch (e) {
+          log('ERROR', `[Main] Failed to kill process tree: ${e}`);
+        }
+      }
+    }
+
     backendProcess = null;
+  } else {
+    // Unix/Linux
+    if (backendProcess && !backendProcess.killed) {
+      log('INFO', '[Main] Stopping backend...');
+      try {
+        backendProcess.kill('SIGTERM');
+      } catch (e) {
+        log('ERROR', `[Main] Failed to kill backend: ${e}`);
+      }
+      backendProcess = null;
+    }
   }
 }
 
