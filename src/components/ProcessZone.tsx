@@ -3,7 +3,7 @@ import { useApp } from '../App';
 import { wsClient } from '../ws-client';
 
 export function ProcessZone() {
-  const { processText, approvalData } = useApp();
+  const { processText, approvalData, clearApproval } = useApp();
 
   if (!processText && !approvalData) return null;
 
@@ -25,6 +25,7 @@ export function ProcessZone() {
               className="approval-btn approve"
               onClick={() => {
                 wsClient.send('approval:response', { id: approvalData.id, approved: true });
+                clearApproval();
               }}
             >
               批准
@@ -33,6 +34,7 @@ export function ProcessZone() {
               className="approval-btn reject"
               onClick={() => {
                 wsClient.send('approval:response', { id: approvalData.id, approved: false });
+                clearApproval();
               }}
             >
               拒绝

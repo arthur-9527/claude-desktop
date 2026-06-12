@@ -50,6 +50,7 @@ interface AppContextType {
   messages: Message[];
   processText: string;
   approvalData: ApprovalData | null;
+  clearApproval: () => void;
   currentSessionId: string | null;
   currentModel: string;
   availableModels: string[];
@@ -510,8 +511,12 @@ export function App() {
     setApprovalData(null);
   }, []);
 
+  const clearApproval = useCallback(() => {
+    setApprovalData(null);
+  }, []);
+
   const ctx: AppContextType = {
-    wsStatus, messages, processText, approvalData,
+    wsStatus, messages, processText, approvalData, clearApproval,
     currentSessionId, currentModel, availableModels,
     modelDropdownOpen, toggleModelDropdown, closeModelDropdown, selectModel,
     sendMessage, handleQuickCommand, newSession,
