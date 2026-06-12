@@ -25,6 +25,31 @@ interface SkillsListData {
   skills: CategoryItem[];
 }
 
+// ===== Skill 级别配置类型 =====
+
+interface ConfigSchemaField {
+  type: string;
+  label?: string;
+  description?: string;
+  default?: string | number | boolean;
+  required?: boolean;
+  secret?: boolean;
+  min?: number;
+  max?: number;
+}
+
+interface SkillConfigItem {
+  name: string;
+  description: string;
+  category: string;
+  config: Record<string, ConfigSchemaField>;
+  user_config: Record<string, string | number | boolean>;
+}
+
+interface SkillConfigListData {
+  skills: SkillConfigItem[];
+}
+
 export function SettingsPanel() {
   const { setShowSettings } = useApp();
 
@@ -33,12 +58,22 @@ export function SettingsPanel() {
   const [errorMsg, setErrorMsg] = useState('');
   const [portValues, setPortValues] = useState<Record<string, number>>({});
 
+  // Skill 级别配置状态
+  const [skillConfigs, setSkillConfigs] = useState<SkillConfigItem[]>([]);
+  const [skillFormValues, setSkillFormValues] = useState<Record<string, Record<string, string | number | boolean>>>({});
+  const [skillSaving, setSkillSaving] = useState<Record<string, boolean>>({});
+
   const fetchCategories = useCallback(() => {
     wsClient.send('skills:list', {});
   }, []);
 
+  const fetchSkillConfigs = useCallback(() => {
+    wsClient.send('skill:config:list', {});
+  }, []);
+
   useEffect(() => {
     fetchCategories();
+    fetchSkillConfigs();
 
     const onSkillsList = (data: Record<string, unknown>) => {
       const listData = data as unknown as SkillsListData;
@@ -94,11 +129,35 @@ export function SettingsPanel() {
       fetchCategories();
     };
 
+    // Skill 配置处理器
+    const onSkillConfigList = (data: Record<string, unknown>) => {
+      const listData = data as unknown as SkillConfigListData;
+      const skills = listData.skills || [];
+      setSkillConfigs(skills);
+
+      // 初始化表单值
+      const forms: Record<string, Record<string, string | number | boolean>> = {};
+      skills.forEach((s: SkillConfigItem) => {
+        forms[s.name] = { ...s.user_config };
+      });
+      setSkillFormValues((prev) => ({ ...prev, ...forms }));
+      setErrorMsg('');
+    };
+
+    const onSkillConfigSet = (data: Record<string, unknown>) => {
+      setSkillSaving((prev) => ({ ...prev, [data.name as string]: false }));
+      if (data.success === false && data.message) {
+        setErrorMsg(data.message as string);
+      }
+    };
+
     wsClient.on('skills:list', onSkillsList);
     wsClient.on('skills:toggle', onSkillsToggle);
     wsClient.on('skills:start', onSkillsStart);
     wsClient.on('skills:stop', onSkillsStop);
     wsClient.on('skills:changed', onSkillsChanged);
+    wsClient.on('skill:config:list', onSkillConfigList);
+    wsClient.on('skill:config:set', onSkillConfigSet);
 
     return () => {
       wsClient.off('skills:list', onSkillsList);
@@ -106,8 +165,10 @@ export function SettingsPanel() {
       wsClient.off('skills:start', onSkillsStart);
       wsClient.off('skills:stop', onSkillsStop);
       wsClient.off('skills:changed', onSkillsChanged);
+      wsClient.off('skill:config:list', onSkillConfigList);
+      wsClient.off('skill:config:set', onSkillConfigSet);
     };
-  }, [fetchCategories]);
+  }, [fetchCategories, fetchSkillConfigs]);
 
   const handleToggle = useCallback(
     (cat: CategoryItem) => {
@@ -141,6 +202,106 @@ export function SettingsPanel() {
     },
     []
   );
+
+  // ===== Skill 配置相关函数 =====
+
+  const handleSkillFieldChange = useCallback(
+    (skillName: string, fieldName: string, value: string | number | boolean) => {
+      setSkillFormValues((prev) => ({
+        ...prev,
+        [skillName]: {
+          ...(prev[skillName] || {}),
+          [fieldName]: value,
+        },
+      }));
+    },
+    []
+  );
+
+  const handleSkillSave = useCallback(
+    (skill: SkillConfigItem) => {
+      setErrorMsg('');
+      setSkillSaving((prev) => ({ ...prev, [skill.name]: true }));
+      wsClient.send('skill:config:set', {
+        name: skill.name,
+        config: skillFormValues[skill.name] || {},
+      });
+    },
+    [skillFormValues]
+  );
+
+  const renderSkillConfigField = (
+    skillName: string,
+    fieldName: string,
+    fieldSchema: ConfigSchemaField,
+    value: string | number | boolean | undefined
+  ) => {
+    const label = fieldSchema.label || fieldName;
+    const desc = fieldSchema.description;
+
+    switch (fieldSchema.type) {
+      case 'boolean':
+        return (
+          <label key={fieldName} className="skill-config-field" style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
+            <input
+              type="checkbox"
+              checked={!!value}
+              onChange={(e) => handleSkillFieldChange(skillName, fieldName, e.target.checked)}
+            />
+            <span style={{ fontSize: 12, color: '#ccc' }}>{label}</span>
+            {desc && <span style={{ fontSize: 11, color: '#888' }}>({desc})</span>}
+          </label>
+        );
+
+      case 'integer':
+      case 'number':
+        return (
+          <div key={fieldName} className="skill-config-field" style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 6 }}>
+            <label style={{ fontSize: 12, color: '#ccc' }}>
+              {label}
+              {fieldSchema.required && <span style={{ color: '#e06c75', marginLeft: 4 }}>*</span>}
+            </label>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <input
+                type="number"
+                className="port-input"
+                value={value as number || 0}
+                onChange={(e) => handleSkillFieldChange(skillName, fieldName, parseInt(e.target.value) || 0)}
+                min={fieldSchema.min}
+                max={fieldSchema.max}
+                style={{ width: 100 }}
+              />
+              {desc && <span style={{ fontSize: 11, color: '#888' }}>{desc}</span>}
+            </div>
+          </div>
+        );
+
+      default: // string / secret
+        const isSecret = fieldSchema.secret;
+        return (
+          <div key={fieldName} className="skill-config-field" style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 6 }}>
+            <label style={{ fontSize: 12, color: '#ccc' }}>
+              {label}
+              {fieldSchema.required && <span style={{ color: '#e06c75', marginLeft: 4 }}>*</span>}
+            </label>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <input
+                type={isSecret ? 'password' : 'text'}
+                className="settings-input"
+                value={typeof value === 'string' ? value : ''}
+                onChange={(e) => handleSkillFieldChange(skillName, fieldName, e.target.value)}
+                placeholder={fieldSchema.default as string || ''}
+                style={{ width: 200, flex: 1 }}
+              />
+              {isSecret && <span style={{ fontSize: 11, color: '#e5c07b' }}>🔒</span>}
+              {desc && <span style={{ fontSize: 11, color: '#888' }}>{desc}</span>}
+            </div>
+          </div>
+        );
+    }
+  };
+
+  const hasConfigSkills = skillConfigs.length > 0;
 
   return (
     <div className="settings-panel open">
@@ -223,6 +384,56 @@ export function SettingsPanel() {
             </div>
           </div>
         ))}
+
+        {/* ===== Skill 级别配置区域 ===== */}
+        {hasConfigSkills && (
+          <div className="settings-section" style={{ marginBottom: 16 }}>
+            <div className="settings-item" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+              <div style={{ fontSize: 13, color: '#ccc', fontWeight: 500, marginBottom: 8, paddingBottom: 6, borderBottom: '1px solid #333' }}>
+                技能配置
+              </div>
+
+              {skillConfigs.map((skill) => {
+                const formValues = skillFormValues[skill.name] || {};
+                const fields = Object.entries(skill.config);
+
+                return (
+                  <div key={skill.name} style={{ marginBottom: 12, padding: '8px 0', borderBottom: '1px solid #2a2a2a' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                      <div>
+                        <span style={{ fontWeight: 500, fontSize: 13 }}>{skill.name}</span>
+                        <span style={{ color: '#888', fontSize: 11, marginLeft: 6 }}>
+                          ({skill.category})
+                        </span>
+                      </div>
+                      <button
+                        className={`toggle-btn ${skillSaving[skill.name] ? '' : 'active'}`}
+                        style={{ fontSize: 11, padding: '2px 10px', minWidth: 50 }}
+                        onClick={() => handleSkillSave(skill)}
+                        disabled={skillSaving[skill.name]}
+                      >
+                        {skillSaving[skill.name] ? '保存中...' : '保存'}
+                      </button>
+                    </div>
+
+                    {skill.description && (
+                      <div style={{ fontSize: 11, color: '#999', marginBottom: 4 }}>{skill.description}</div>
+                    )}
+
+                    {fields.map(([fieldName, fieldSchema]) =>
+                      renderSkillConfigField(
+                        skill.name,
+                        fieldName,
+                        fieldSchema as ConfigSchemaField,
+                        formValues[fieldName]
+                      )
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {errorMsg && <div className="settings-error">{errorMsg}</div>}
       </div>

@@ -65,6 +65,11 @@ class MessageType:
     SKILLS_STOP = "skills:stop"                 # 停止服务型 skill
     SKILLS_CHANGED = "skills:changed"           # skill 状态变化通知
 
+    # 技能级别配置管理
+    SKILL_CONFIG_LIST = "skill:config:list"     # 获取所有有配置需求的 skills
+    SKILL_CONFIG_GET = "skill:config:get"       # 获取单个 skill 配置
+    SKILL_CONFIG_SET = "skill:config:set"       # 设置单个 skill 配置
+
     # 桌面控制
     DESKTOP_SCREENSHOT = "desktop:screenshot"       # 截图
     DESKTOP_SCREEN_INFO = "desktop:screen:info"     # 屏幕信息

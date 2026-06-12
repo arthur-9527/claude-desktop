@@ -100,12 +100,14 @@ class SkillManager:
             settings = json.loads(settings_path.read_text(encoding="utf-8"))
             agent_settings = settings.get("taskAgent", {})
             loaded = agent_settings.get("skillsConfig", {})
-            # 只保留已知 category 的配置
+            # 保留所有配置：
+            # - category 级别（如 "vision"）
+            # - skill 级别（如 "skill:web-scraper"）
             self._category_config = {
                 k: v for k, v in loaded.items()
-                if k in _CATEGORY_LABELS
+                if k in _CATEGORY_LABELS or k.startswith("skill:")
             }
-            logger.info(f"[SkillManager] 已加载 {len(self._category_config)} 个 category 配置")
+            logger.info(f"[SkillManager] 已加载 {len(self._category_config)} 个配置")
         except (json.JSONDecodeError, IOError) as e:
             logger.warning(f"[SkillManager] 配置加载失败: {e}")
             self._category_config = {}
@@ -254,6 +256,92 @@ class SkillManager:
             cat = s.get("category")
             if cat and self.is_category_enabled(cat):
                 result.append(s)
+        return result
+
+    # ===== Skill 级别配置管理 =====
+
+    def _get_skill_config_path(self, skill_name: str) -> str:
+        """获取 skill 配置在 settings.json 中的键"""
+        return f"skill:{skill_name}"
+
+    def get_skill_config(self, skill_name: str) -> Dict[str, Any]:
+        """获取 skill 的用户自定义配置（合并默认值）
+
+        Args:
+            skill_name: skill 名称
+
+        Returns:
+            合并了 schema 默认值的配置字典
+        """
+        # 从缓存中查找 skill 的 config schema
+        schema = None
+        for s in self._skills_cache:
+            if s["name"] == skill_name:
+                schema = s.get("config")
+                break
+
+        if not schema:
+            return {}
+
+        # 获取用户存储的配置值
+        config_key = self._get_skill_config_path(skill_name)
+        stored = self._category_config.get(config_key, {})
+
+        # 合并：取 schema 中的默认值，用存储值覆盖
+        result = {}
+        for key, item in schema.items():
+            if isinstance(item, dict):
+                default = item.get("default", "")
+                result[key] = stored.get(key, default)
+            else:
+                result[key] = stored.get(key, item)
+
+        # 存储值中可能有 schema 未定义的额外字段
+        for key, value in stored.items():
+            if key not in result:
+                result[key] = value
+
+        return result
+
+    def set_skill_config(self, skill_name: str, config: Dict[str, Any]) -> None:
+        """设置 skill 的用户自定义配置
+
+        Args:
+            skill_name: skill 名称
+            config: 配置字典 {key: value, ...}
+        """
+        config_key = self._get_skill_config_path(skill_name)
+        self._category_config[config_key] = config
+        self._save_config()
+        logger.info(f"[SkillManager] 已保存 skill 配置: {skill_name}, {len(config)} 项")
+
+    def get_skills_with_config(self) -> List[Dict[str, Any]]:
+        """获取所有 skills 及它们的配置状态
+
+        Returns:
+            [
+                {
+                    "name": "web-scraper",
+                    "description": "...",
+                    "category": "web",
+                    "config": {...schema...},
+                    "user_config": {...当前用户值...},
+                },
+                ...
+            ]
+        """
+        result = []
+        for s in self._skills_cache:
+            schema = s.get("config")
+            if not schema:
+                continue  # 只有声明了 config 的才返回
+            result.append({
+                "name": s["name"],
+                "description": s["description"],
+                "category": s.get("category"),
+                "config": schema,
+                "user_config": self.get_skill_config(s["name"]),
+            })
         return result
 
     # ===== 提示词构建 =====

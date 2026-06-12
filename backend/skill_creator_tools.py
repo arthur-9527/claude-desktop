@@ -285,13 +285,15 @@ def create_skill_creator_server():
         @tool(
             "skill_create",
             "创建一个新的 skill。根据 name/description/category/type 自动生成 SKILL.md 并创建目录结构。"
-            "创建后会刷新 skills 缓存，新 skill 立即可用。",
+            "创建后会刷新 skills 缓存，新 skill 立即可用。"
+            "config 参数为可选，用于声明技能的配置需求（如 API Key、代理 URL 等）。",
             {
                 "name": str,
                 "description": str,
                 "category": str,
                 "type": str,
                 "usage": str,
+                "config": str,
             },
         )
         async def skill_create(args):
@@ -408,6 +410,42 @@ async def _create_skill_handler(args: dict) -> dict:
             }, ensure_ascii=False)}]
         }
     
+    # 处理 config 参数（JSON 字符串或 dict）
+    config_raw = args.get("config")
+    config_yaml = ""
+    if config_raw:
+        try:
+            if isinstance(config_raw, str):
+                config_dict = json.loads(config_raw)
+            elif isinstance(config_raw, dict):
+                config_dict = config_raw
+            else:
+                config_dict = {}
+            
+            # 将 config dict 渲染为 YAML 片段
+            config_lines = ["config:"]
+            for key, item in config_dict.items():
+                if isinstance(item, dict):
+                    config_lines.append(f"  {key}:")
+                    for sub_key, sub_val in item.items():
+                        if isinstance(sub_val, bool):
+                            config_lines.append(f"    {sub_key}: {str(sub_val).lower()}")
+                        elif isinstance(sub_val, (int, float)):
+                            config_lines.append(f"    {sub_key}: {sub_val}")
+                        else:
+                            config_lines.append(f'    {sub_key}: "{sub_val}"')
+                else:
+                    if isinstance(item, bool):
+                        config_lines.append(f"  {key}: {str(item).lower()}")
+                    elif isinstance(item, (int, float)):
+                        config_lines.append(f"  {key}: {item}")
+                    else:
+                        config_lines.append(f'  {key}: "{item}"')
+            config_yaml = "\n" + "\n".join(config_lines)
+        except (json.JSONDecodeError, TypeError) as e:
+            logger.warning(f"[SkillCreator] config 参数解析失败: {e}")
+            config_yaml = ""
+
     # 渲染模板
     rendered = _render_template(template_content, {
         "category": category,
@@ -417,6 +455,15 @@ async def _create_skill_handler(args: dict) -> dict:
         "description": description,
         "usage": usage or "暂无详细使用说明",
     })
+
+    # 如果有 config，追加到 frontmatter 尾部（在结束的 --- 之前）
+    if config_yaml:
+        # 找到 frontmatter 结束位置
+        end_marker = "\n---\n"
+        end_idx = rendered.find(end_marker)
+        if end_idx != -1:
+            # 在 --- 之前插入 config YAML
+            rendered = rendered[:end_idx] + config_yaml + rendered[end_idx:]
     
     # 创建目录
     skills_path = Path(_skills_dir)

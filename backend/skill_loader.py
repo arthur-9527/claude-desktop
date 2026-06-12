@@ -148,6 +148,9 @@ def find_all_skills(skills_dir: Path) -> List[Dict[str, Any]]:
         # 检查 linked files
         linked_files = _list_linked_files(skill_dir)
         
+        # 解析配置声明（从 frontmatter 的 config 字段）
+        config_schema = frontmatter.get("config", {})
+
         skills.append({
             "name": name,
             "description": description,
@@ -155,6 +158,7 @@ def find_all_skills(skills_dir: Path) -> List[Dict[str, Any]]:
             "path": rel_dir,
             "skill_dir": skill_dir,
             "linked_files": linked_files if linked_files else None,
+            "config": config_schema if config_schema else None,
         })
     
     return skills

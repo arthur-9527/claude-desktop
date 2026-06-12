@@ -423,6 +423,17 @@ class AgentWSManager:
                 await self._handle_skills_stop(msg_data)
                 return
 
+            # 处理技能级别配置管理
+            elif msg_type == MessageType.SKILL_CONFIG_LIST:
+                await self._handle_skill_config_list()
+                return
+            elif msg_type == MessageType.SKILL_CONFIG_GET:
+                await self._handle_skill_config_get(msg_data)
+                return
+            elif msg_type == MessageType.SKILL_CONFIG_SET:
+                await self._handle_skill_config_set(msg_data)
+                return
+
             # 调用注册的处理器
             handler = self._message_handlers.get(msg_type)
             if handler:
@@ -705,6 +716,115 @@ class AgentWSManager:
             logger.info(f"[WS] 📤 skills 状态已广播")
         except Exception as e:
             logger.warning(f"[AgentWSManager] skills changed 广播失败: {e}")
+
+    # ===== Skill 级别配置管理 =====
+
+    async def _handle_skill_config_list(self) -> None:
+        """处理获取所有需要配置的 skills 列表"""
+        try:
+            manager = get_skill_manager_safe()
+            if not manager:
+                config = get_config()
+                init_skill_manager(
+                    skills_dir=config.skills_dir_path,
+                    config_dir=config.claude_dir_path,
+                )
+                manager = get_skill_manager()
+
+            skills = manager.get_skills_with_config()
+
+            response = json.dumps({
+                "type": MessageType.SKILL_CONFIG_LIST,
+                "data": {"skills": skills},
+                "timestamp": __import__("time").time(),
+            }, ensure_ascii=False)
+            for ws in self._connections:
+                try:
+                    await ws.send(response)
+                except Exception as e:
+                    logger.warning(f"[AgentWSManager] skill config list 发送失败: {e}")
+
+            logger.info(f"[WS] 📤 技能配置列表: {len(skills)} 个")
+        except Exception as e:
+            logger.exception(f"[WS] skill config list 获取失败: {e}")
+
+    async def _handle_skill_config_get(self, data: dict) -> None:
+        """处理获取单个 skill 配置
+
+        Args:
+            data: {"name": str}
+        """
+        try:
+            skill_name = data.get("name", "")
+            if not skill_name:
+                logger.warning("[WS] skill:config:get 缺少 name 参数")
+                return
+
+            manager = get_skill_manager_safe()
+            if not manager:
+                logger.warning("[WS] SkillManager 未初始化")
+                return
+
+            config = manager.get_skill_config(skill_name)
+
+            response = json.dumps({
+                "type": MessageType.SKILL_CONFIG_GET,
+                "data": {
+                    "name": skill_name,
+                    "config": config,
+                },
+                "timestamp": __import__("time").time(),
+            }, ensure_ascii=False)
+            for ws in self._connections:
+                try:
+                    await ws.send(response)
+                except Exception as e:
+                    logger.warning(f"[AgentWSManager] skill config get 发送失败: {e}")
+
+            logger.info(f"[WS] 📤 技能配置: {skill_name}, config={config}")
+        except Exception as e:
+            logger.exception(f"[WS] skill:config:get 处理失败: {e}")
+
+    async def _handle_skill_config_set(self, data: dict) -> None:
+        """处理设置单个 skill 配置
+
+        Args:
+            data: {"name": str, "config": {"key": value, ...}}
+        """
+        try:
+            skill_name = data.get("name", "")
+            config = data.get("config", {})
+
+            if not skill_name:
+                logger.warning("[WS] skill:config:set 缺少 name 参数")
+                return
+
+            manager = get_skill_manager_safe()
+            if not manager:
+                logger.warning("[WS] SkillManager 未初始化")
+                return
+
+            logger.info(f"[WS] 💾 skill:config:set: {skill_name}, config={config}")
+
+            manager.set_skill_config(skill_name, config)
+
+            response = json.dumps({
+                "type": MessageType.SKILL_CONFIG_SET,
+                "data": {
+                    "success": True,
+                    "name": skill_name,
+                },
+                "timestamp": __import__("time").time(),
+            }, ensure_ascii=False)
+            for ws in self._connections:
+                try:
+                    await ws.send(response)
+                except Exception as e:
+                    logger.warning(f"[AgentWSManager] skill config set 发送失败: {e}")
+
+            logger.info(f"[WS] ✅ 技能配置已保存: {skill_name}")
+        except Exception as e:
+            logger.exception(f"[WS] skill:config:set 处理失败: {e}")
 
 
 # ===== 全局实例 =====
