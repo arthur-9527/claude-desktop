@@ -44,6 +44,7 @@ backend/.claude/sessions/
 backend/.claude/session-env/
 backend/.claude/shell-snapshots/
 backend/.claude/telemetry/
+backend/.claude/skills/vision/
 
 # python
 __pycache__/

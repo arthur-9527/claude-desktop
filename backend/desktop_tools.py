@@ -312,6 +312,32 @@ async def handle_screenshot(args: dict) -> dict:
             }],
         }
 
+    # 检查当前模型是否支持视觉
+    try:
+        from .tool_context import get_current_model
+        from .model_capabilities import ModelCapabilities
+        model_name = get_current_model()
+        supports_vision = ModelCapabilities.supports_vision(model_name) if model_name else None
+    except Exception:
+        supports_vision = None
+
+    if supports_vision is False:
+        # 模型不支持视觉 → 只返回文字信息，不返回图片数据
+        logger.info(
+            f"[🖥️ handle_screenshot] 📸 模型不支持视觉, 仅返回文字: "
+            f"model={model_name}, image_id={image_id}"
+        )
+        return {
+            "content": [{
+                "type": "text",
+                "text": (
+                    f"截图成功: {width}x{height}, JPEG quality={quality}, "
+                    f"size={size_kb:.1f}KB, image_id={image_id}\n"
+                    f"当前模型不支持视觉输入。图片已缓存，可调用视觉理解工具来分析。"
+                ),
+            }],
+        }
+
     # 返回 image content 给 Claude SDK → Claude 能直接"看到"截图
     return {
         "content": [

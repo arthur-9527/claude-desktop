@@ -205,35 +205,68 @@ class SessionClient:
                 # 发送用户消息（首次不传 session_id 让 SDK 自动生成，后续传 SDK 的 UUID）
                 query_session_id = self._sdk_session_id if self._sdk_session_id else None
                 
-                # 如果有图片，构造异步生成器发送多模态消息
+                # 设置当前模型上下文（供 MCP 工具在返回结果时判断模型能力）
+                try:
+                    model_name = self.options_dict.get("model", "")
+                    from .tool_context import set_current_model
+                    set_current_model(model_name)
+                except Exception:
+                    model_name = self.options_dict.get("model", "")
+                    pass
+
+                # 如果有图片，检查模型是否支持视觉
                 if images:
-                    content_blocks: list = [{"type": "text", "text": prompt}]
-                    for img in images:
-                        media_type = f"image/{img.get('format', 'webp')}"
-                        content_blocks.append({
-                            "type": "image",
-                            "source": {
-                                "type": "base64",
-                                "media_type": media_type,
-                                "data": img.get("base64_data", ""),
-                            },
-                        })
+                    supports_vision = None
+                    try:
+                        from .model_capabilities import ModelCapabilities
+                        supports_vision = ModelCapabilities.supports_vision(model_name)
+                    except Exception:
+                        pass  # 检测失败则按原逻辑发送
                     
-                    async def image_message_stream():
-                        """异步生成器：产生多模态用户消息"""
-                        msg = {
-                            "type": "user",
-                            "message": {"role": "user", "content": content_blocks},
-                            "parent_tool_use_id": None,
-                            "session_id": query_session_id or "default",
-                        }
-                        yield msg
-                    
-                    logger.info(
-                        f"[SessionClient] 发送多模态消息: "
-                        f"text={len(prompt)}chars, images={len(images)}张"
-                    )
-                    await self._client.query(image_message_stream(), session_id=query_session_id)
+                    if supports_vision is False:
+                        # 模型不支持视觉 → 不发图片，改为文本告知 AI
+                        image_ids = [img.get("image_id", "") for img in images if img.get("image_id")]
+                        image_ids_str = ", ".join(image_ids)
+                        modified_prompt = (
+                            f"{prompt}\n\n"
+                            f"[用户附加了 {len(images)} 张图片，但当前模型不支持视觉输入。\n"
+                            f"图片已缓存，ID: {image_ids_str}\n"
+                            f"如果你有视觉理解工具，可以调用它来分析图片。]"
+                        )
+                        logger.info(
+                            f"[SessionClient] 模型不支持视觉, 改为文本提示: "
+                            f"model={model_name}, images={len(images)}张, ids=[{image_ids_str}]"
+                        )
+                        await self._client.query(modified_prompt, session_id=query_session_id)
+                    else:
+                        # 支持视觉或未知 → 发送多模态消息
+                        content_blocks: list = [{"type": "text", "text": prompt}]
+                        for img in images:
+                            media_type = f"image/{img.get('format', 'webp')}"
+                            content_blocks.append({
+                                "type": "image",
+                                "source": {
+                                    "type": "base64",
+                                    "media_type": media_type,
+                                    "data": img.get("base64_data", ""),
+                                },
+                            })
+                        
+                        async def image_message_stream():
+                            """异步生成器：产生多模态用户消息"""
+                            msg = {
+                                "type": "user",
+                                "message": {"role": "user", "content": content_blocks},
+                                "parent_tool_use_id": None,
+                                "session_id": query_session_id or "default",
+                            }
+                            yield msg
+                        
+                        logger.info(
+                            f"[SessionClient] 发送多模态消息: "
+                            f"text={len(prompt)}chars, images={len(images)}张"
+                        )
+                        await self._client.query(image_message_stream(), session_id=query_session_id)
                 else:
                     await self._client.query(prompt, session_id=query_session_id)
                 

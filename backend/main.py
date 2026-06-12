@@ -132,8 +132,10 @@ class BackendApp:
             from .agent import TaskAgent, get_task_agent
             from .websocket_hook import WebSocketHook
             from .message_types import MessageType
+            from .config import get_config
 
             self._agent = get_task_agent()
+            config = get_config()
             await self._agent.start()
 
             # 添加 WebSocket 钩子
@@ -188,6 +190,48 @@ class BackendApp:
             )
 
             logger.info("[BackendApp] TaskAgent 已启动")
+            
+            # 启动模型能力检测（后台异步，不阻塞）
+            try:
+                from .model_capabilities import ModelCapabilities
+                
+                base_url = config.base_url if config else ""
+                auth_token = config.auth_token if config else ""
+                
+                # 尝试从 API 获取所有可用模型
+                models_to_check = []
+                if base_url:
+                    try:
+                        import urllib.request as ur_req
+                        url = f"{base_url.rstrip('/')}/v1/models"
+                        req = ur_req.Request(url)
+                        req.add_header("Authorization", f"Bearer {auth_token}")
+                        with ur_req.urlopen(req, timeout=10) as resp:
+                            body = json.loads(resp.read().decode())
+                            raw_models = body.get("data", [])
+                            models_to_check = [m["id"] for m in raw_models if isinstance(m, dict) and m.get("id")]
+                    except Exception as e:
+                        logger.warning(f"[BackendApp] 获取模型列表失败（用于检测）: {e}")
+                
+                # 确保当前模型也在检测列表中
+                current_model = config.model if config else ""
+                if current_model and current_model not in models_to_check:
+                    models_to_check.insert(0, current_model)
+                
+                if models_to_check:
+                    asyncio.create_task(
+                        ModelCapabilities.detect_all(
+                            models=models_to_check,
+                            base_url=base_url,
+                            auth_token=auth_token,
+                        )
+                    )
+                else:
+                    logger.info("[BackendApp] 无可检测的模型，跳过能力检测")
+                    
+            except Exception as e:
+                logger.warning(f"[BackendApp] 模型能力检测启动失败: {e}")
+            
         except ImportError as e:
             logger.warning(f"[BackendApp] TaskAgent 未启动（SDK 不可用）: {e}")
         except Exception as e:
@@ -643,6 +687,16 @@ class BackendApp:
                 # 格式: {"data": [{"id": "model-name", ...}], "object": "list"}
                 raw_models = body.get("data", [])
                 models = [m["id"] for m in raw_models if isinstance(m, dict) and m.get("id")]
+
+            # 过滤：只显示能连通的模型
+            try:
+                from .model_capabilities import ModelCapabilities
+                connected_models = ModelCapabilities.get_connected_models()
+                if connected_models:
+                    models = [m for m in models if m in connected_models]
+                    logger.info(f"[BackendApp] 过滤后模型列表: {len(models)} 个（{len(models)} 个可连通）")
+            except Exception:
+                pass  # 检测缓存不可用则不过滤
 
             logger.info(f"[BackendApp] 模型列表: {len(models)} 个模型")
 
