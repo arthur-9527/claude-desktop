@@ -352,8 +352,14 @@ class TaskAgentConfig:
         except Exception as e:
             logger.warning(f"[Config] Skills 提示词注入失败: {e}")
         
-        # （兼容）旧版 vision 提示词 - 不再使用
-        # vision 提示词已由 SkillManager 统一处理
+        # 注入模型能力提示词（让 AI 知道当前模型的视觉能力）
+        try:
+            model_capability_prompt = self._build_model_capability_prompt()
+            if model_capability_prompt:
+                prompt_parts.append(model_capability_prompt)
+                logger.info(f"[Config] 已注入模型能力提示词 ({len(model_capability_prompt)} 字符)")
+        except Exception as e:
+            logger.warning(f"[Config] 模型能力提示词注入失败: {e}")
         
         if prompt_parts:
             options["system_prompt"] = {
@@ -520,6 +526,42 @@ class TaskAgentConfig:
         except Exception as e:
             logger.warning(f"[Config] SkillCreator MCP 注入失败: {e}")
     
+    def _build_model_capability_prompt(self) -> str:
+        """构建当前模型能力提示词
+        
+        从 ModelCapabilities 缓存中读取检测结果，
+        让 AI 知道当前模型是否支持视觉输入等能力。
+        
+        Returns:
+            prompt 文本（Markdown 格式），空字符串表示无能力信息可注入
+        """
+        model_name = self.model
+        if not model_name:
+            return ""
+        
+        try:
+            from .model_capabilities import ModelCapabilities
+            cap = ModelCapabilities.get(model_name)
+            if not cap:
+                return ""
+        except Exception:
+            return ""
+        
+        lines = ["\n## Current Model Capabilities\n"]
+        lines.append(f"**Model**: `{model_name}`\n")
+        
+        vision = cap.get("vision")
+        if vision is True:
+            lines.append("- ✅ **Vision**: Supports image input. You can directly analyze images.")
+        elif vision is False:
+            lines.append("- ❌ **Vision**: Does NOT support image input. Use alternative tools (e.g., vision_service) to analyze images.")
+        else:
+            lines.append("- ❓ **Vision**: Unknown (not yet detected).")
+        
+        lines.append("\n> Consider these capabilities when planning tool usage.\n")
+        
+        return "\n".join(lines)
+
     def _build_skills_prompt(self) -> str:
         """构建 skills 系统提示"""
         try:
