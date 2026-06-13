@@ -61,6 +61,8 @@ interface AppContextType {
   sendMessage: (text: string, images: ImageAttachment[], files: File[]) => void;
   handleQuickCommand: (cmd: string) => void;
   newSession: () => void;
+  isExecuting: boolean;
+  interruptTask: () => void;
   showSettings: boolean;
   setShowSettings: (v: boolean) => void;
   showHistory: boolean;
@@ -273,6 +275,7 @@ export function App() {
   const [modelDropdownOpen, setModelDropdownOpen] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const [isExecuting, setIsExecuting] = useState(false);
   const scrollToBottomRef = useRef<HTMLDivElement | null>(null);
 
   const msgIdCounter = useRef(0);
@@ -334,6 +337,11 @@ export function App() {
         if (data.session_id) setCurrentSessionId(data.session_id as string);
         setProcessText('');
         setApprovalData(null);
+        setIsExecuting(false);
+        // 如果是取消结果，不添加消息
+        if (data.cancelled) {
+          return;
+        }
         if (data.success) {
           const content = (data.content as string) || '';
           const panelHtml = data.panel_html as Record<string, unknown> | undefined;
@@ -400,6 +408,7 @@ export function App() {
       ['system:error', (data) => {
         setProcessText('');
         setApprovalData(null);
+        setIsExecuting(false);
         const error = (data.error as string) || '系统错误';
         setMessages(prev => [...prev, { id: nextId(), role: 'assistant' as const, text: `系统错误: ${error}` }]);
       }],
@@ -464,6 +473,8 @@ export function App() {
   const sendMessage = useCallback(async (text: string, uploadedImages: ImageAttachment[], uploadedFiles: File[]) => {
     if (!text && uploadedImages.length === 0 && uploadedFiles.length === 0) return;
 
+    setIsExecuting(true);
+
     const fileNames = uploadedFiles.map(f => f.name);
     const imageInfos = uploadedImages.map(img => ({
       imageId: img.imageId,
@@ -524,11 +535,17 @@ export function App() {
     setMessages([]);
     setProcessText('');
     setApprovalData(null);
+    setIsExecuting(false);
   }, []);
 
   const clearApproval = useCallback(() => {
     setApprovalData(null);
   }, []);
+
+  const interruptTask = useCallback(() => {
+    wsClient.send('task:cancel', { session_id: currentSessionId });
+    setProcessText('⏹️ 正在中断...');
+  }, [currentSessionId]);
 
   const ctx: AppContextType = {
     wsStatus, messages, processText, approvalData, clearApproval,
@@ -536,7 +553,7 @@ export function App() {
     modelDropdownOpen, toggleModelDropdown, closeModelDropdown, selectModel,
     sendMessage, handleQuickCommand, newSession,
     showSettings, setShowSettings, showHistory, setShowHistory,
-    scrollToBottomRef,
+    scrollToBottomRef, isExecuting, interruptTask,
   };
 
   return (

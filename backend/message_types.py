@@ -208,7 +208,8 @@ class TaskResultData:
     duration_ms: float = 0.0
     num_turns: int = 0
     session_id: Optional[str] = None
-    
+    cancelled: bool = False
+
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
 

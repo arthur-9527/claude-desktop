@@ -1,5 +1,5 @@
 import React, { useState, useRef, useCallback } from 'react';
-import { IconArrowUp, IconPhoto } from '@tabler/icons-react';
+import { IconArrowUp, IconPhoto, IconPlayerStop } from '@tabler/icons-react';
 import { useApp, generateImageId, compressImage, generateThumbnail } from '../App';
 import type { ImageAttachment } from '../App';
 
@@ -7,6 +7,7 @@ export function InputBar() {
   const {
     sendMessage, currentModel, availableModels,
     modelDropdownOpen, toggleModelDropdown, closeModelDropdown, selectModel,
+    isExecuting, interruptTask,
   } = useApp();
 
   const [text, setText] = useState('');
@@ -16,7 +17,7 @@ export function InputBar() {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const handleSend = useCallback(async () => {
-    if (isProcessing) return;
+    if (isProcessing || isExecuting) return;
     if (!text.trim() && uploadedImages.length === 0) return;
     setIsProcessing(true);
     await sendMessage(text.trim(), uploadedImages, []);
@@ -26,7 +27,7 @@ export function InputBar() {
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
     }
-  }, [text, uploadedImages, isProcessing, sendMessage]);
+  }, [text, uploadedImages, isProcessing, isExecuting, sendMessage]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -92,19 +93,27 @@ export function InputBar() {
         <textarea
           id="message-input"
           ref={textareaRef}
-          placeholder="输入消息..."
+          placeholder={isExecuting ? 'AI 正在执行...' : '输入消息...'}
           rows={1}
           value={text}
           onChange={handleAutoResize}
           onKeyDown={handleKeyDown}
+          disabled={isExecuting}
+          style={isExecuting ? { opacity: 0.5 } : undefined}
         />
         <div className="input-actions">
-          <button className="input-btn" title="上传图片" onClick={() => fileInputRef.current?.click()}>
+          <button className="input-btn" title="上传图片" onClick={() => fileInputRef.current?.click()} disabled={isExecuting}>
             <IconPhoto size={15} stroke={1.5} />
           </button>
-          <button className="input-btn send" title="发送" onClick={handleSend} disabled={isProcessing}>
-            <IconArrowUp size={15} stroke={1.5} color="#E8E6FA" />
-          </button>
+          {isExecuting ? (
+            <button className="input-btn stop" title="打断" onClick={interruptTask}>
+              <IconPlayerStop size={15} stroke={1.5} color="#FF6B6B" />
+            </button>
+          ) : (
+            <button className="input-btn send" title="发送" onClick={handleSend} disabled={isProcessing}>
+              <IconArrowUp size={15} stroke={1.5} color="#E8E6FA" />
+            </button>
+          )}
         </div>
       </div>
 

@@ -83,16 +83,19 @@ class TaskResult:
     panel_html: Optional[Dict[str, Any]] = None
     error: Optional[str] = None
     metadata: Dict[str, Any] = field(default_factory=dict)
-    
+
     # 执行统计
     duration_ms: float = 0.0
     num_turns: int = 0
     total_cost_usd: float = 0.0
-    
+
     # SDK 返回的原始信息
     session_id: Optional[str] = None
     stop_reason: Optional[str] = None
-    
+
+    # 取消标记
+    cancelled: bool = False
+
     @classmethod
     def success_result(
         cls,
@@ -124,7 +127,25 @@ class TaskResult:
             error=error,
             **kwargs
         )
-    
+
+    @classmethod
+    def cancelled_result(
+        cls,
+        task_id: str,
+        session_id: Optional[str] = None,
+        **kwargs
+    ) -> "TaskResult":
+        """创建取消结果"""
+        return cls(
+            task_id=task_id,
+            success=False,
+            content="",
+            error="用户取消了任务",
+            session_id=session_id,
+            cancelled=True,
+            **kwargs
+        )
+
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
         return {
@@ -139,6 +160,7 @@ class TaskResult:
             "total_cost_usd": self.total_cost_usd,
             "session_id": self.session_id,
             "stop_reason": self.stop_reason,
+            "cancelled": self.cancelled,
         }
 
 

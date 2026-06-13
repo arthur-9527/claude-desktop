@@ -405,6 +405,9 @@ class TaskAgent:
         
         # 任务 Futures
         self._task_futures: Dict[str, asyncio.Future] = {}
+
+        # 任务 asyncio Task 对象（用于取消执行中的任务）
+        self._task_objects: Dict[str, asyncio.Task] = {}
         
         # 运行状态
         self._running = False
@@ -490,7 +493,13 @@ class TaskAgent:
             if not future.done():
                 future.set_exception(RuntimeError("Agent 已停止"))
         self._task_futures.clear()
-        
+
+        # 取消正在执行的任务
+        for task_id, task in list(self._task_objects.items()):
+            if not task.done():
+                task.cancel()
+        self._task_objects.clear()
+
         logger.info("[TaskAgent] 已停止")
     
     async def _disconnect_all_clients(self) -> None:
@@ -718,9 +727,9 @@ class TaskAgent:
         # 创建结果 Future
         future: asyncio.Future = asyncio.get_event_loop().create_future()
         self._task_futures[task_id] = future
-        
+
         # 后台执行（不阻塞调用方）
-        asyncio.create_task(self._execute_with_session(
+        task_obj = asyncio.create_task(self._execute_with_session(
             task_id=task_id,
             prompt=prompt,
             session_id=session_id,
@@ -729,7 +738,13 @@ class TaskAgent:
             future=future,
             model_override=model_override,
         ))
-        
+        self._task_objects[task_id] = task_obj
+
+        # 任务完成后自动清理
+        def _on_task_done(t: asyncio.Task) -> None:
+            self._task_objects.pop(task_id, None)
+        task_obj.add_done_callback(_on_task_done)
+
         logger.info(
             f"[TaskAgent] 任务已提交: {task_id[:8]}..., "
             f"session={session_id}, continue={continue_session}"
@@ -815,7 +830,63 @@ class TaskAgent:
                 task_id=task_id,
                 error=f"任务超时 ({timeout}s)",
             )
-    
+
+    # ===== 任务取消 =====
+
+    async def cancel_task(self, task_id: str) -> bool:
+        """取消正在执行的任务
+
+        Args:
+            task_id: 要取消的任务 ID
+
+        Returns:
+            是否成功取消
+        """
+        # 取消 asyncio Task（会在 _execute_with_session 中抛出 CancelledError）
+        task_obj = self._task_objects.pop(task_id, None)
+        if task_obj and not task_obj.done():
+            task_obj.cancel()
+            try:
+                await task_obj
+            except (asyncio.CancelledError, Exception):
+                pass
+            logger.info(f"[TaskAgent] 任务已取消: {task_id[:8]}...")
+            return True
+
+        # 任务对象已不存在但 future 还在（极少情况）
+        future = self._task_futures.pop(task_id, None)
+        if future and not future.done():
+            future.set_result(TaskResult.cancelled_result(task_id=task_id))
+            return True
+
+        logger.warning(f"[TaskAgent] 取消失败，任务不存在: {task_id[:8]}...")
+        return False
+
+    async def cancel_current_task(self, session_id: str) -> Optional[str]:
+        """取消指定会话的当前运行任务
+
+        Args:
+            session_id: 会话 ID
+
+        Returns:
+            被取消的 task_id，如果没有则返回 None
+        """
+        # 先找出 task_id（不要持锁调用 cancel_task）
+        task_id = None
+        async with self._clients_lock:
+            client = self._session_clients.get(session_id)
+            if not client or not client.is_running:
+                return None
+            for tid in list(self._task_objects.keys()):
+                if tid in self._task_futures and not self._task_futures[tid].done():
+                    task_id = tid
+                    break
+
+        if task_id:
+            await self.cancel_task(task_id)
+            return task_id
+        return None
+
     # ===== 核心执行逻辑 =====
     
     async def _execute_with_session(
@@ -891,16 +962,28 @@ class TaskAgent:
                 metadata=metadata,
                 images=images,
             )
-            
+
             # 同步到数据库（持久化）
             self._sync_to_db(client, prompt, result, images=images)
-            
+
             # 钩子：任务完成
             await self._hooks.on_task_complete(task_id, result)
-            
+
             if not future.done():
                 future.set_result(result)
-            
+
+        except asyncio.CancelledError:
+            # 任务被取消 — 由 cancel_task() 触发
+            logger.info(f"[TaskAgent] 任务被用户取消: {task_id[:8]}...")
+            cancelled_result = TaskResult.cancelled_result(
+                task_id=task_id,
+                session_id=session_id,
+            )
+            await self._hooks.on_error(task_id, "用户取消了任务")
+            await self._hooks.on_task_complete(task_id, cancelled_result)
+            if not future.done():
+                future.set_result(cancelled_result)
+
         except Exception as e:
             logger.exception(f"[TaskAgent] 执行异常: {task_id[:8]}...")
             error_result = TaskResult.error_result(

@@ -104,9 +104,36 @@ class BackendServer:
     async def _handle_task_cancel(self, data: Dict[str, Any]) -> None:
         """处理任务取消请求"""
         task_id = data.get("task_id")
+        session_id = data.get("session_id")
+
+        try:
+            from .agent import get_task_agent
+            agent = get_task_agent()
+        except Exception:
+            logger.warning("[BackendServer] 取消失败: TaskAgent 不可用")
+            return
+
         if task_id:
             logger.info(f"[BackendServer] 收到取消任务请求: {task_id[:8]}...")
-            # TODO: 实现任务取消逻辑
+            await agent.cancel_task(task_id)
+        elif session_id:
+            logger.info(f"[BackendServer] 收到取消会话请求: {session_id}")
+            cancelled_id = await agent.cancel_current_task(session_id)
+            if cancelled_id:
+                logger.info(f"[BackendServer] 已取消会话任务: {cancelled_id[:8]}...")
+            else:
+                logger.info(f"[BackendServer] 会话无运行中的任务: {session_id}")
+        else:
+            # 没有指定任务/会话，尝试取消任意运行中的任务
+            logger.info("[BackendServer] 收到取消请求（无指定）")
+            async with agent._clients_lock:
+                for sid, client in list(agent._session_clients.items()):
+                    if client.is_running:
+                        tid = client.current_task_id
+                        if tid:
+                            await agent.cancel_task(tid)
+                            return
+            logger.info("[BackendServer] 没有运行中的任务可取消")
 
     # ===== 生命周期 =====
 

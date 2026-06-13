@@ -371,6 +371,7 @@ class BackendApp:
                 duration_ms=result.duration_ms,
                 num_turns=result.num_turns,
                 session_id=result.session_id,
+                cancelled=result.cancelled,
             )
             await ws_manager.broadcast_task_result(result_data)
 
