@@ -9,7 +9,7 @@ import json
 from typing import Any
 from loguru import logger
 
-from .desktop_client import get_desktop_client
+from backend.tools.desktop_client import get_desktop_client
 
 
 def create_desktop_mcp_server():
@@ -270,7 +270,7 @@ async def handle_screenshot(args: dict) -> dict:
     )
 
     # 存入 ImageCache 内存缓存
-    from .image_cache import get_image_cache
+    from backend.database.image_cache import get_image_cache
     cache = get_image_cache()
     image_id = cache.generate_id()
     cache.set(
@@ -285,7 +285,7 @@ async def handle_screenshot(args: dict) -> dict:
 
     # 推送到前端展示缩略图（image:show → 气泡中显示）
     try:
-        from .ws_manager import get_ws_manager
+        from backend.server.ws_manager import get_ws_manager
         ws = get_ws_manager()
         if ws.get_connection_count() > 0:
             await ws.broadcast_image_show(

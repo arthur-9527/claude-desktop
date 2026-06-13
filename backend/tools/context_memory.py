@@ -22,7 +22,7 @@ from typing import Dict, Any
 
 from loguru import logger
 
-from .db import get_db
+from backend.database.db import get_db
 
 
 # ===== 关键词提取（纯规则，无 LLM 调用） =====

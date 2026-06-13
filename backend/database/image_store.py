@@ -15,7 +15,7 @@ import time
 from typing import Optional, Dict, Any, List
 from loguru import logger
 
-from .db import get_db
+from backend.database.db import get_db
 
 
 class ImageStore:

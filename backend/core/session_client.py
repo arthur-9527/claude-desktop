@@ -13,8 +13,8 @@ import time
 from typing import Optional, Dict, Any, List
 from loguru import logger
 
-from .models import TaskResult, SessionStatus
-from .hooks import HookManager
+from backend.core.models import TaskResult, SessionStatus
+from backend.core.hooks import HookManager
 
 
 class SessionClient:
@@ -213,7 +213,7 @@ class SessionClient:
                 # 设置当前模型上下文
                 try:
                     model_name = self.options_dict.get("model", "")
-                    from .tool_context import set_current_model
+                    from backend.core.tool_context import set_current_model
                     set_current_model(model_name)
                 except Exception:
                     model_name = self.options_dict.get("model", "")

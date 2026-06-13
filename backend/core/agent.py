@@ -31,16 +31,16 @@ import time
 from typing import Optional, Dict, Any, List, Tuple, Callable
 from loguru import logger
 
-from .models import (
+from backend.core.models import (
     TaskResult,
     SessionStatus,
     generate_task_id,
 )
-from .config import get_config, TaskAgentConfig
-from .hooks import AgentHook, HookManager, LoggingHook
-from .session_store import SessionStore, get_session_store
-from .skill_manager import init_skill_manager
-from .session_client import SessionClient
+from backend.core.config import get_config, TaskAgentConfig
+from backend.core.hooks import AgentHook, HookManager, LoggingHook
+from backend.database.session_store import SessionStore, get_session_store
+from backend.services.skill_manager import init_skill_manager
+from backend.core.session_client import SessionClient
 
 
 class TaskAgent:
@@ -212,7 +212,7 @@ class TaskAgent:
             
             while self._running:
                 try:
-                    from .session_summarizer import scan_all_sessions
+                    from backend.database.session_summarizer import scan_all_sessions
                     results = scan_all_sessions()
                     if results:
                         logger.info(
@@ -275,7 +275,7 @@ class TaskAgent:
         查找 WebSocketHook 实例，用其 create_permission_handler() 创建
         适配 SDK CanUseTool 签名的回调，用于统一处理工具权限。
         """
-        from .websocket_hook import WebSocketHook
+        from backend.core.websocket_hook import WebSocketHook
         for hook in self._hooks._hooks:
             if isinstance(hook, WebSocketHook):
                 logger.debug("[TaskAgent] 找到 WebSocketHook，创建 can_use_tool 回调")
@@ -541,7 +541,7 @@ class TaskAgent:
         # 在执行前将图片预缓存到内存（供 read_image 工具使用）
         if images:
             try:
-                from .image_cache import get_image_cache
+                from backend.database.image_cache import get_image_cache
                 cache = get_image_cache()
                 for img in images:
                     cache.set(
@@ -736,7 +736,7 @@ class TaskAgent:
     def _persist_images(sdk_sid: str, images: Optional[List[Dict[str, Any]]]) -> None:
         if not images:
             return
-        from .image_cache import get_image_cache
+        from backend.database.image_cache import get_image_cache
         cache = get_image_cache()
         for img in images:
             try:
@@ -793,7 +793,7 @@ class TaskAgent:
         条件：对话轮数 >= 2 且有可提取的关键词（由 save_memory_index 内部判断）
         """
         try:
-            from .context_memory import save_memory_index
+            from backend.tools.context_memory import save_memory_index
             
             tool_names = list({tc.get("tool", "") for tc in tool_calls if tc.get("tool")})
             save_memory_index(

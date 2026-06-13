@@ -29,7 +29,7 @@ import json
 
 from loguru import logger
 
-from .models import TaskResult
+from backend.core.models import TaskResult
 
 
 class AgentHook(ABC):

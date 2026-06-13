@@ -179,7 +179,7 @@ class ImageCache:
 
         # 2. 持久化到数据库（惰性导入避免循环依赖）
         try:
-            from .image_store import get_image_store
+            from backend.database.image_store import get_image_store
             store = get_image_store()
             store.save(
                 image_id=image_id,
@@ -223,7 +223,7 @@ class ImageCache:
 
         # 内存未命中 → 从数据库加载
         try:
-            from .image_store import get_image_store
+            from backend.database.image_store import get_image_store
             store = get_image_store()
             row = store.get(image_id)
             if row is not None:
@@ -263,7 +263,7 @@ class ImageCache:
 
         # 内存未命中 → 从数据库加载缩略图
         try:
-            from .image_store import get_image_store
+            from backend.database.image_store import get_image_store
             store = get_image_store()
             thumb = store.get_thumbnail(image_id)
             if thumb is not None:
@@ -294,7 +294,7 @@ class ImageCache:
 
         # 内存未命中 → 从数据库加载完整数据
         try:
-            from .image_store import get_image_store
+            from backend.database.image_store import get_image_store
             store = get_image_store()
             full = store.get_full(image_id)
             if full is not None:

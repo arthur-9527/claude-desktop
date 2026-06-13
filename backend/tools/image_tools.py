@@ -41,7 +41,7 @@ def _get_images_temp_dir() -> str:
     """获取图片临时目录（.claude/images_temp/）"""
     global _IMAGES_TEMP_DIR
     if _IMAGES_TEMP_DIR is None:
-        from .config import get_config
+        from backend.core.config import get_config
         claude_dir = get_config().claude_dir_path
         temp_dir = claude_dir / "images_temp"
         temp_dir.mkdir(parents=True, exist_ok=True)
@@ -87,7 +87,7 @@ def create_image_mcp_server():
             _cleanup_old_files(_get_images_temp_dir())
 
             # 从 ImageCache 获取（内存 → DB 回退）
-            from .image_cache import get_image_cache
+            from backend.database.image_cache import get_image_cache
             cache = get_image_cache()
             cached = cache.get(image_id)
 

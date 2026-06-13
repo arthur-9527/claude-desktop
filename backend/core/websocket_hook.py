@@ -25,8 +25,8 @@ from loguru import logger
 
 from typing import Callable, Awaitable, TYPE_CHECKING
 
-from .hooks import AgentHook
-from .models import TaskResult
+from backend.core.hooks import AgentHook
+from backend.core.models import TaskResult
 
 if TYPE_CHECKING:
     from app.realtime.agent_ws_manager import AgentWSManager

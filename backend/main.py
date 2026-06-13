@@ -22,10 +22,10 @@ from pathlib import Path
 
 from loguru import logger
 
-from .server import BackendServer, create_server
-from .ws_manager import get_ws_manager
-from .db import init_db, close_db
-from .session_store import get_session_store
+from backend.server.server import BackendServer, create_server
+from backend.server.ws_manager import get_ws_manager
+from backend.database.db import init_db, close_db
+from backend.database.session_store import get_session_store
 
 
 def setup_backend_logging():
@@ -129,10 +129,10 @@ class BackendApp:
     async def _start_agent(self) -> None:
         """尝试启动 TaskAgent（如果 SDK 可用）"""
         try:
-            from .agent import TaskAgent, get_task_agent
-            from .websocket_hook import WebSocketHook
-            from .message_types import MessageType
-            from .config import get_config
+            from backend.core.agent import TaskAgent, get_task_agent
+            from backend.core.websocket_hook import WebSocketHook
+            from backend.server.message_types import MessageType
+            from backend.core.config import get_config
 
             self._agent = get_task_agent()
             config = get_config()
@@ -150,7 +150,7 @@ class BackendApp:
             self._server.set_task_handler(self._handle_task_submit)
 
             # 注册 session 管理处理器（使用抽取的独立模块）
-            from .handlers.session_handlers import SessionHandlers
+            from backend.handlers.session_handlers import SessionHandlers
             self._session_handlers = SessionHandlers(
                 agent_getter=lambda: get_task_agent()
             )
@@ -172,7 +172,7 @@ class BackendApp:
             
             # 启动模型能力检测（后台异步，不阻塞）
             try:
-                from .model_capabilities import ModelCapabilities
+                from backend.services.model_capabilities import ModelCapabilities
                 
                 base_url = config.base_url if config else ""
                 auth_token = config.auth_token if config else ""
@@ -234,9 +234,9 @@ class BackendApp:
     ) -> None:
         """检测模型能力，完成后主动广播更新到前端"""
         try:
-            from .model_capabilities import ModelCapabilities
-            from .message_types import WSMessage, MessageType
-            from .config import get_config
+            from backend.services.model_capabilities import ModelCapabilities
+            from backend.server.message_types import WSMessage, MessageType
+            from backend.core.config import get_config
 
             await ModelCapabilities.detect_all(
                 models=models,
@@ -324,7 +324,7 @@ class BackendApp:
         )
 
         try:
-            from .message_types import TaskResultData
+            from backend.server.message_types import TaskResultData
 
             task_id, future = await self._agent.submit_async(
                 prompt=prompt,
@@ -344,7 +344,7 @@ class BackendApp:
     async def _wait_for_result(self, task_id: str, future: asyncio.Future) -> None:
         """等待任务结果并广播"""
         try:
-            from .message_types import TaskResultData
+            from backend.server.message_types import TaskResultData
 
             result = await future
             ws_manager = get_ws_manager()
@@ -385,7 +385,7 @@ class BackendApp:
             return
 
         try:
-            from .desktop_client import get_desktop_client
+            from backend.tools.desktop_client import get_desktop_client
             client = get_desktop_client()
             client.handle_response(request_id, data)
         except Exception as e:
@@ -408,14 +408,14 @@ class BackendApp:
     def _build_model_list_response(self, models: list, current_model: str) -> str:
         """构建模型列表响应消息"""
         try:
-            from .model_capabilities import ModelCapabilities
+            from backend.services.model_capabilities import ModelCapabilities
             connected = ModelCapabilities.get_connected_models()
             if connected:
                 models = [m for m in models if m in connected]
         except Exception:
             pass
 
-        from .message_types import WSMessage, MessageType
+        from backend.server.message_types import WSMessage, MessageType
         msg = WSMessage(
             type=MessageType.MODEL_LIST,
             data={"models": models, "current": current_model},
@@ -486,7 +486,7 @@ async def main():
     """主函数"""
     setup_backend_logging()
     
-    from .config import get_config
+    from backend.core.config import get_config
 
     port = int(os.getenv("BACKEND_PORT", "8765"))
     host = os.getenv("BACKEND_HOST", "127.0.0.1")
@@ -505,7 +505,7 @@ async def main():
         await app.run_forever()
     finally:
         try:
-            from . import vision_service
+            from backend.services import vision_service
             vision_service.cleanup()
             logger.info("[BackendApp] Vision 服务已清理")
         except Exception as e:

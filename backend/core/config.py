@@ -36,7 +36,7 @@ def _inject_mcp_servers(mcp_servers: Dict[str, Any]) -> None:
     """
     for name, (module_name, factory_name) in _MCP_SERVER_REGISTRY.items():
         try:
-            mod = importlib.import_module(f".{module_name}", package="backend")
+            mod = importlib.import_module(f".tools.{module_name}", package="backend")
             factory = getattr(mod, factory_name)
             server = factory()
             if server:
@@ -298,7 +298,7 @@ class TaskAgentConfig:
             prompt_parts.append(preferences_prompt)
         
         try:
-            from .skill_manager import get_skill_manager_safe, init_skill_manager
+            from backend.services.skill_manager import get_skill_manager_safe, init_skill_manager
             manager = get_skill_manager_safe()
             if not manager:
                 manager = init_skill_manager(
@@ -336,7 +336,7 @@ class TaskAgentConfig:
 
         vision = None
         try:
-            from .model_capabilities import ModelCapabilities
+            from backend.services.model_capabilities import ModelCapabilities
             cap = ModelCapabilities.get(model_name)
             if cap:
                 vision = cap.get("vision")
@@ -368,13 +368,13 @@ class TaskAgentConfig:
         os.environ["CLAUDE_CONFIG_DIR"] = str(self.claude_dir_path.absolute())
         
         try:
-            from .user_prefs import init_prefs
+            from backend.tools.user_prefs import init_prefs
             init_prefs()
         except Exception as e:
             logger.warning(f"[Config] 用户偏好初始化失败: {e}")
         
         try:
-            from .skill_creator_tools import init_skill_creator
+            from backend.tools.skill_creator_tools import init_skill_creator
             init_skill_creator(str(self.skills_dir_path))
         except Exception as e:
             logger.warning(f"[Config] Skill Creator 初始化失败: {e}")

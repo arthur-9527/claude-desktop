@@ -21,7 +21,7 @@ import time
 from typing import Optional
 from loguru import logger
 
-from .session_store import get_session_store
+from backend.database.session_store import get_session_store
 
 # 每块消息条数
 BLOCK_SIZE = 20
@@ -249,7 +249,7 @@ def _update_context_memory(
         是否成功
     """
     try:
-        from .context_memory import extract_keywords, save_memory_index
+        from backend.tools.context_memory import extract_keywords, save_memory_index
 
         # 收集所有摘要的内容
         all_keywords = []

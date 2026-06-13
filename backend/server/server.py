@@ -18,8 +18,8 @@ except ImportError:
     HAS_WEBSOCKETS = False
     logger.warning("[Server] websockets 库未安装，请运行: pip install websockets")
 
-from .ws_manager import AgentWSManager, get_ws_manager
-from .message_types import MessageType, WSMessage
+from backend.server.ws_manager import AgentWSManager, get_ws_manager
+from backend.server.message_types import MessageType, WSMessage
 
 
 class BackendServer:
@@ -107,7 +107,7 @@ class BackendServer:
         session_id = data.get("session_id")
 
         try:
-            from .agent import get_task_agent
+            from backend.core.agent import get_task_agent
             agent = get_task_agent()
         except Exception:
             logger.warning("[BackendServer] 取消失败: TaskAgent 不可用")

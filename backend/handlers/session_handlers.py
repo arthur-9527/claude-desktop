@@ -7,9 +7,9 @@ Session 管理处理器
 from typing import Optional
 from loguru import logger
 
-from ..message_types import WSMessage, MessageType
-from ..ws_manager import get_ws_manager
-from ..session_store import get_session_store
+from backend.server.message_types import WSMessage, MessageType
+from backend.server.ws_manager import get_ws_manager
+from backend.database.session_store import get_session_store
 
 
 class SessionHandlers:

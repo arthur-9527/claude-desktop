@@ -10,7 +10,7 @@ import json
 from typing import Optional, Dict, Any, Tuple
 from loguru import logger
 
-from .ws_manager import get_ws_manager
+from backend.server.ws_manager import get_ws_manager
 
 
 class DesktopClient:

@@ -10,7 +10,7 @@ import json
 from typing import Set, Optional, Callable, Dict, Any
 from loguru import logger
 
-from .message_types import (
+from backend.server.message_types import (
     MessageType,
     create_log_message,
     create_scene_log_show_message,
@@ -24,9 +24,9 @@ from .message_types import (
     create_image_upload_response,
     TaskResultData,
 )
-from .image_cache import get_image_cache
-from .config import get_config
-from .skill_manager import init_skill_manager, get_skill_manager, get_skill_manager_safe
+from backend.database.image_cache import get_image_cache
+from backend.core.config import get_config
+from backend.services.skill_manager import init_skill_manager, get_skill_manager, get_skill_manager_safe
 
 
 class AgentWSManager:

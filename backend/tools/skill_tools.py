@@ -15,12 +15,12 @@ from typing import Dict, Any
 
 from loguru import logger
 
-from .skill_loader import (
+from backend.services.skill_loader import (
     load_skill_content,
     load_skill_file,
     format_skills_prompt,
 )
-from .skill_manager import get_skill_manager_safe
+from backend.services.skill_manager import get_skill_manager_safe
 
 
 # ===== MCP 工具函数（通过 SDK @tool 装饰器注册） =====

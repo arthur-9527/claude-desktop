@@ -494,7 +494,7 @@ async def _create_skill_handler(args: dict) -> dict:
     
     # 刷新 SkillManager 缓存（使新 skill 立即生效）
     try:
-        from .skill_manager import get_skill_manager_safe
+        from backend.services.skill_manager import get_skill_manager_safe
         manager = get_skill_manager_safe()
         if manager:
             manager.reload()
@@ -550,7 +550,7 @@ async def _validate_skill_handler(args: dict) -> dict:
         }
     
     # 从 SkillManager 查找 skill
-    from .skill_manager import get_skill_manager_safe
+    from backend.services.skill_manager import get_skill_manager_safe
     manager = get_skill_manager_safe()
     all_skills = manager.get_all_skills() if manager else []
     

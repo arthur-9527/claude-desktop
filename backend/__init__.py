@@ -27,7 +27,7 @@ Task Agent - Claude Agent SDK 独立封装
 """
 
 # 核心类
-from .agent import (
+from backend.core.agent import (
     TaskAgent,
     get_task_agent,
     start_task_agent,
@@ -35,14 +35,14 @@ from .agent import (
 )
 
 # 数据模型
-from .models import (
+from backend.core.models import (
     SessionStatus,
     TaskResult,
     generate_task_id,
 )
 
 # 配置
-from .config import (
+from backend.core.config import (
     TaskAgentConfig,
     get_config,
     reload_config,
@@ -50,7 +50,7 @@ from .config import (
 )
 
 # 钩子
-from .hooks import (
+from backend.core.hooks import (
     AgentHook,
     LoggingHook,
     HookManager,

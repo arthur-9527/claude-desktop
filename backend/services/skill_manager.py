@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Dict, Any, List, Optional, Set
 from loguru import logger
 
-from .skill_loader import find_all_skills
+from backend.services.skill_loader import find_all_skills
 
 
 # 服务型 category → 模块名映射（需启动后台服务）
@@ -400,7 +400,7 @@ class SkillManager:
         if not enabled:
             return ""
 
-        from .skill_loader import format_skills_prompt
+        from backend.services.skill_loader import format_skills_prompt
 
         lines = [format_skills_prompt(enabled)]
 
@@ -452,7 +452,7 @@ class SkillManager:
             return {"success": False, "message": f"Unknown service category: {category}"}
 
         if category == "vision":
-            from . import vision_service
+            from backend.services import vision_service
 
             port = self._category_config.get(category, {}).get("port", 8889)
             result = vision_service.start_vision_service(port)
@@ -473,7 +473,7 @@ class SkillManager:
             return {"success": False, "message": f"Unknown service category: {category}"}
 
         if category == "vision":
-            from . import vision_service
+            from backend.services import vision_service
 
             result = vision_service.stop_vision_service()
             if result["success"]:
@@ -489,7 +489,7 @@ class SkillManager:
             {"available": bool, "running": bool, "port": int, "pid": int or None}
         """
         if category == "vision":
-            from . import vision_service
+            from backend.services import vision_service
             return vision_service.get_vision_status()
 
         return {"available": False, "running": False, "port": 0, "pid": None}
