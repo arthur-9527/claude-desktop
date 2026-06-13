@@ -71,6 +71,21 @@ class SessionClient:
         self._last_used = time.time()
         self._lock = asyncio.Lock()  # 防止并发调用
         self._sdk_session_id: Optional[str] = None  # SDK 返回的真实 UUID（首次后捕获）
+        self._interrupted = False  # 中断标记
+    
+    @property
+    def interrupted(self) -> bool:
+        return self._interrupted
+    
+    async def interrupt(self) -> None:
+        """软中断当前任务（session 保持，可继续对话）"""
+        self._interrupted = True
+        if self._client and self._connected:
+            try:
+                await self._client.interrupt()
+                logger.info(f"[SessionClient] 已发送中断信号: session={self.session_id}")
+            except Exception as e:
+                logger.warning(f"[SessionClient] 中断信号发送失败: {e}")
     
     @property
     def is_connected(self) -> bool:
@@ -339,6 +354,22 @@ class SessionClient:
             finally:
                 self._idle = True
                 self._last_used = time.time()
+            
+            # 检查是否被中断
+            if self._interrupted:
+                logger.info(f"[SessionClient] ⏸️ 执行被中断: {task_id[:8]}...")
+                self._interrupted = False  # 重置标记
+                return TaskResult.cancelled_result(
+                    task_id=task_id,
+                    session_id=self.session_id,
+                    metadata={
+                        "duration_ms": (time.time() - start_time) * 1000,
+                        "num_turns": result_metadata.get("num_turns", 0),
+                        "total_cost_usd": result_metadata.get("total_cost_usd", 0.0),
+                        "thinking_steps": thinking_steps,
+                        "tool_calls": tool_calls,
+                    },
+                )
             
             # 解析输出
             full_text = "".join(collected_text) or final_result or ""
@@ -830,61 +861,65 @@ class TaskAgent:
                 error=f"任务超时 ({timeout}s)",
             )
 
-    # ===== 任务取消 =====
+    # ===== 任务中断（软中断，session 保持） =====
 
-    async def cancel_task(self, task_id: str) -> bool:
-        """取消正在执行的任务
+    async def interrupt_task(self, task_id: str) -> bool:
+        """中断正在执行的任务（使用 SDK interrupt，不销毁 session）
 
         Args:
-            task_id: 要取消的任务 ID
+            task_id: 要中断的任务 ID
 
         Returns:
-            是否成功取消
+            是否成功发送中断信号
         """
-        # 取消 asyncio Task（会在 _execute_with_session 中抛出 CancelledError）
-        task_obj = self._task_objects.pop(task_id, None)
-        if task_obj and not task_obj.done():
-            task_obj.cancel()
-            try:
-                await task_obj
-            except (asyncio.CancelledError, Exception):
-                pass
-            logger.info(f"[TaskAgent] 任务已取消: {task_id[:8]}...")
-            return True
-
-        # 任务对象已不存在但 future 还在（极少情况）
-        future = self._task_futures.pop(task_id, None)
-        if future and not future.done():
-            future.set_result(TaskResult.cancelled_result(task_id=task_id))
-            return True
-
-        logger.warning(f"[TaskAgent] 取消失败，任务不存在: {task_id[:8]}...")
+        # 找出对应的 client 并发送中断信号
+        async with self._clients_lock:
+            for client in self._session_clients.values():
+                if client.current_task_id == task_id and client.is_running:
+                    try:
+                        await client.interrupt()
+                        logger.info(f"[TaskAgent] ⏸️ 已发送中断信号: task={task_id[:8]}...")
+                        return True
+                    except Exception as e:
+                        logger.error(f"[TaskAgent] ❌ 发送中断信号失败: {e}")
+                        return False
+        
+        logger.warning(f"[TaskAgent] 中断失败，任务不存在或已完成: {task_id[:8]}...")
         return False
 
-    async def cancel_current_task(self, session_id: str) -> Optional[str]:
-        """取消指定会话的当前运行任务
+    async def interrupt_current_task(self, session_id: str) -> Optional[str]:
+        """中断指定会话的当前运行任务
 
         Args:
             session_id: 会话 ID
 
         Returns:
-            被取消的 task_id，如果没有则返回 None
+            被中断的 task_id，如果没有则返回 None
         """
-        # 先找出 task_id（不要持锁调用 cancel_task）
-        task_id = None
         async with self._clients_lock:
             client = self._session_clients.get(session_id)
             if not client or not client.is_running:
+                logger.info(f"[TaskAgent] ⏸️ 会话无运行中任务: {session_id}")
                 return None
-            for tid in list(self._task_objects.keys()):
-                if tid in self._task_futures and not self._task_futures[tid].done():
-                    task_id = tid
-                    break
-
-        if task_id:
-            await self.cancel_task(task_id)
-            return task_id
+            task_id = client.current_task_id
+            if task_id:
+                try:
+                    await client.interrupt()
+                    logger.info(f"[TaskAgent] ⏸️ 已中断会话任务: session={session_id}, task={task_id[:8]}...")
+                    return task_id
+                except Exception as e:
+                    logger.error(f"[TaskAgent] ❌ 中断会话任务失败: {e}")
+            return None
         return None
+
+    # 保留旧接口兼容（内部调用 interrupt）
+    async def cancel_task(self, task_id: str) -> bool:
+        """[兼容] 取消任务（已改为中断，session 保持）"""
+        return await self.interrupt_task(task_id)
+
+    async def cancel_current_task(self, session_id: str) -> Optional[str]:
+        """[兼容] 取消会话任务（已改为中断，session 保持）"""
+        return await self.interrupt_current_task(session_id)
 
     # ===== 核心执行逻辑 =====
     
@@ -972,18 +1007,33 @@ class TaskAgent:
                 future.set_result(result)
 
         except asyncio.CancelledError:
-            # 任务被取消 — 由 cancel_task() 触发
-            logger.info(f"[TaskAgent] 任务被用户取消: {task_id[:8]}...")
+            # 兼容保留：asyncio cancel（旧代码路径）
+            logger.info(f"[TaskAgent] ⏸️ 任务被取消: {task_id[:8]}...")
             cancelled_result = TaskResult.cancelled_result(
                 task_id=task_id,
                 session_id=session_id,
             )
-            await self._hooks.on_error(task_id, "用户取消了任务")
+            # ✅ 保存用户发送的内容（中断后仍可查看）
+            self._sync_to_db(client, prompt, cancelled_result, images=images)
             await self._hooks.on_task_complete(task_id, cancelled_result)
             if not future.done():
                 future.set_result(cancelled_result)
 
         except Exception as e:
+            # 检查是否是 SDK interrupt 导致的异常
+            if client._interrupted:
+                logger.info(f"[TaskAgent] ⏸️ 任务被中断: {task_id[:8]}...")
+                cancelled_result = TaskResult.cancelled_result(
+                    task_id=task_id,
+                    session_id=session_id,
+                )
+                # ✅ 保存用户发送的内容（中断后仍可查看）
+                self._sync_to_db(client, prompt, cancelled_result, images=images)
+                await self._hooks.on_task_complete(task_id, cancelled_result)
+                if not future.done():
+                    future.set_result(cancelled_result)
+                return
+            
             logger.exception(f"[TaskAgent] 执行异常: {task_id[:8]}...")
             error_result = TaskResult.error_result(
                 task_id=task_id,
