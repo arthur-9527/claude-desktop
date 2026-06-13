@@ -20,7 +20,11 @@ export function HistoryPanel() {
     wsClient.send('session:list', { limit: 50 });
     const handler = (data: Record<string, unknown>) => {
       const list = (data.sessions as SessionInfo[]) || [];
-      setSessions(list);
+      // 过滤：不展示当前会话、"/clear" 空会话
+      const filtered = list.filter(s =>
+        s.session_id !== currentSessionId && s.summary !== '/clear'
+      );
+      setSessions(filtered);
       setSelected(new Set());
       setSelectAll(false);
     };

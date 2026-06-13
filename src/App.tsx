@@ -280,7 +280,7 @@ export function App() {
         const session_id = data.session_id as string;
         if (session_id) setCurrentSessionId(session_id);
         const msgs = (data.messages as Array<Record<string, unknown>>) || [];
-        if (msgs.length === 0) { setProcessText('该会话无消息记录'); return; }
+        if (msgs.length === 0) return;
         const newMsgs: Message[] = [];
         msgs.forEach((m) => {
           const msgType = (m.type as string) || 'user';
@@ -316,12 +316,7 @@ export function App() {
           setIsExecuting(false);
         }
       }],
-      ['session:delete', (data) => {
-        // 如果删除的是当前会话，自动创建新对话
-        const deletedSid = data.session_id as string;
-        if (deletedSid && deletedSid === currentSessionId) {
-          wsClient.send('session:new', {});
-        }
+      ['session:delete', () => {
         wsClient.send('session:list', { limit: 50 });
       }],
       ['system:error', (data) => {
