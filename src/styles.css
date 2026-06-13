@@ -1107,6 +1107,44 @@
       text-align: right;
     }
 
+    /* ===== 复制按钮 ===== */
+    .message-content {
+      position: relative;
+    }
+
+    .copy-btn {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      width: 26px;
+      height: 26px;
+      border: none;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.08);
+      color: #6B6B80;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0;
+      transition: opacity 0.15s ease, background 0.15s ease, color 0.15s ease;
+    }
+
+    .message-content:hover .copy-btn {
+      opacity: 1;
+    }
+
+    .copy-btn:hover {
+      background: rgba(255, 255, 255, 0.14);
+      color: #E8E8F0;
+    }
+
+    .copy-btn.copied {
+      opacity: 1;
+      background: rgba(52, 199, 89, 0.15);
+      color: #34C759;
+    }
+
     /* ===== 查看 HTML 按钮 ===== */
     .view-html-btn {
       display: inline-block;
