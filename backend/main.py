@@ -180,6 +180,10 @@ class BackendApp:
                 self._handle_session_tag,
             )
             ws_manager.register_message_handler(
+                MessageType.SESSION_NEW,
+                self._handle_session_new,
+            )
+            ws_manager.register_message_handler(
                 MessageType.MODEL_LIST,
                 self._handle_model_list,
             )
@@ -285,6 +289,14 @@ class BackendApp:
                 f"[BackendApp] 模型检测完成，推送更新: "
                 f"{len(connected)} 个可连通模型"
             )
+            
+            # 广播 capabilities:ready 通知前端可以开始新对话
+            ready_msg = WSMessage(
+                type=MessageType.CAPABILITIES_READY,
+                data={"ready": True},
+            ).to_json()
+            await ws_manager.broadcast(ready_msg)
+            logger.info("[BackendApp] 已广播 capabilities:ready")
         except Exception as e:
             logger.exception(f"[BackendApp] 模型检测后推送失败: {e}")
 
@@ -665,6 +677,54 @@ class BackendApp:
         except Exception as e:
             logger.exception(f"[BackendApp] session:tag 失败: {e}")
             await ws_manager.broadcast_system_error(error=f"标记会话失败: {e}")
+
+    async def _handle_session_new(self, data: dict) -> None:
+        """创建新对话
+        
+        流程：
+        1. 调用 agent.create_new_session() 发送 /new 给 SDK
+        2. 获取 SDK 返回的 session_id
+        3. 清理 summary="/clear" 的空会话
+        4. 返回 session:created 给前端
+        """
+        ws_manager = get_ws_manager()
+        if not self._agent:
+            await ws_manager.broadcast_system_error(error="Agent 未启动")
+            return
+
+        try:
+            model_override = data.get("model")
+            
+            logger.info(
+                f"[BackendApp] 🆕 收到新对话请求"
+                + (f", model={model_override}" if model_override else "")
+            )
+            
+            new_session_id = await self._agent.create_new_session(
+                model_override=model_override,
+            )
+            
+            if new_session_id:
+                logger.info(
+                    f"[BackendApp] ✅ 新对话已创建: session_id={new_session_id}"
+                )
+                
+                from .message_types import WSMessage, MessageType
+                msg = WSMessage(
+                    type=MessageType.SESSION_CREATED,
+                    data={
+                        "session_id": new_session_id,
+                        "success": True,
+                    },
+                ).to_json()
+                await ws_manager.broadcast(msg)
+            else:
+                logger.error("[BackendApp] ❌ 创建新对话失败")
+                await ws_manager.broadcast_system_error(error="创建新对话失败：未获取到 session_id")
+                
+        except Exception as e:
+            logger.exception(f"[BackendApp] ❌ session:new 失败: {e}")
+            await ws_manager.broadcast_system_error(error=f"创建新对话失败: {e}")
 
     # ===== 桌面控制响应处理器 =====
 

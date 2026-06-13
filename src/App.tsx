@@ -61,6 +61,7 @@ interface AppContextType {
   sendMessage: (text: string, images: ImageAttachment[], files: File[]) => void;
   handleQuickCommand: (cmd: string) => void;
   newSession: () => void;
+  capabilitiesReady: boolean;
   isExecuting: boolean;
   interruptTask: () => void;
   showSettings: boolean;
@@ -155,6 +156,7 @@ export function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [isExecuting, setIsExecuting] = useState(false);
+  const [capabilitiesReady, setCapabilitiesReady] = useState(false);
   const scrollToBottomRef = useRef<HTMLDivElement | null>(null);
 
   const msgIdCounter = useRef(0);
@@ -299,7 +301,29 @@ export function App() {
         setMessages(newMsgs);
         setStatusHistory([]);
       }],
-      ['session:delete', () => { wsClient.send('session:list', { limit: 50 }); }],
+      ['capabilities:ready', () => {
+        setCapabilitiesReady(true);
+        // 模型能力检测完成后，自动创建新对话
+        wsClient.send('session:new', {});
+      }],
+      ['session:created', (data) => {
+        const sid = data.session_id as string;
+        if (sid) {
+          setCurrentSessionId(sid);
+          setMessages([]);
+          setStatusHistory([]);
+          setApprovalData(null);
+          setIsExecuting(false);
+        }
+      }],
+      ['session:delete', (data) => {
+        // 如果删除的是当前会话，自动创建新对话
+        const deletedSid = data.session_id as string;
+        if (deletedSid && deletedSid === currentSessionId) {
+          wsClient.send('session:new', {});
+        }
+        wsClient.send('session:list', { limit: 50 });
+      }],
       ['system:error', (data) => {
         setStatusHistory([]);
         setApprovalData(null);
@@ -431,6 +455,8 @@ export function App() {
     setStatusHistory([]);
     setApprovalData(null);
     setIsExecuting(false);
+    // 向後端發送 session:new 請求
+    wsClient.send('session:new', {});
   }, []);
 
   const clearApproval = useCallback(() => {
@@ -446,7 +472,7 @@ export function App() {
     wsStatus, messages, statusHistory, approvalData, clearApproval,
     currentSessionId, currentModel, availableModels,
     modelDropdownOpen, toggleModelDropdown, closeModelDropdown, selectModel,
-    sendMessage, handleQuickCommand, newSession,
+    sendMessage, handleQuickCommand, newSession, capabilitiesReady,
     showSettings, setShowSettings, showHistory, setShowHistory,
     scrollToBottomRef, isExecuting, interruptTask,
   };

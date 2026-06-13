@@ -716,13 +716,12 @@ class TaskAgent:
         if not self._running:
             raise RuntimeError("Agent 未启动")
         
+        # session_id 必须由外部传入（SDK session_id）
+        if not session_id:
+            raise RuntimeError("session_id 不能为空，请先通过 session:new 创建新对话")
+        
         # 生成任务 ID
         task_id = generate_task_id()
-        
-        # 确保有 session_id
-        if not session_id:
-            from .models import generate_session_id
-            session_id = generate_session_id()
         
         # 创建结果 Future
         future: asyncio.Future = asyncio.get_event_loop().create_future()
@@ -1542,6 +1541,107 @@ class TaskAgent:
                 f"[TaskAgent] ❌ _delete_from_db 失败 | "
                 f"sdk_sid={sdk_sid} | error={e}"
             )
+    
+    async def create_new_session(
+        self,
+        model_override: Optional[str] = None,
+    ) -> Optional[str]:
+        """创建新对话
+        
+        流程：
+        1. 发送 "/new" 指令给 Claude SDK
+        2. 获取 SDK 返回的新 session_id
+        3. 清理 SDK 中 summary="/clear" 的旧空会话（排除新创建的）
+        4. 返回新的 session_id
+        
+        Args:
+            model_override: 可选的模型覆盖
+        
+        Returns:
+            新的 SDK session_id，或 None 表示失败
+        """
+        logger.info("[TaskAgent] 🆕 create_new_session 开始")
+        
+        try:
+            from claude_agent_sdk import ClaudeSDKClient, ClaudeAgentOptions
+            from claude_agent_sdk.types import ResultMessage
+            from claude_agent_sdk import delete_session as sdk_delete_session
+            
+            # 1. 创建临时 Client 发送 /new 指令
+            can_use_tool_handler = await self._get_can_use_tool_handler()
+            options_dict = self._config.to_sdk_options(
+                can_use_tool=can_use_tool_handler,
+            )
+            if model_override:
+                options_dict["model"] = model_override
+            
+            options = ClaudeAgentOptions(**options_dict)
+            temp_client = ClaudeSDKClient(options)
+            await temp_client.connect()
+            
+            new_session_id: Optional[str] = None
+            
+            try:
+                # 发送 /new 指令
+                async def new_command_stream():
+                    yield {
+                        "type": "user",
+                        "message": {"role": "user", "content": "/new"},
+                        "parent_tool_use_id": None,
+                        "session_id": None,
+                    }
+                await temp_client.query(new_command_stream())
+                
+                # 接收响应，捕获 session_id
+                async for message in temp_client.receive_response():
+                    if isinstance(message, ResultMessage):
+                        new_session_id = message.session_id
+                        logger.info(
+                            f"[TaskAgent] 🆕 /new 完成，session_id={new_session_id}"
+                        )
+                        break
+                
+            finally:
+                await temp_client.disconnect()
+            
+            if not new_session_id:
+                logger.error("[TaskAgent] ❌ create_new_session: 未获取到 session_id")
+                return None
+            
+            # 2. 清理 SDK 中 summary="/clear" 的空会话（排除新创建的）
+            try:
+                sessions = await self.list_sessions(limit=200)
+                to_delete = [
+                    s for s in sessions
+                    if s.get("summary") == "/clear"
+                    and s.get("session_id") != new_session_id
+                ]
+                
+                if to_delete:
+                    logger.info(
+                        f"[TaskAgent] 🧹 清理 {len(to_delete)} 个 /clear 空会话"
+                    )
+                    for s in to_delete:
+                        try:
+                            sdk_delete_session(s["session_id"])
+                            logger.debug(
+                                f"[TaskAgent] 🧹 已删除空会话: {s['session_id']}"
+                            )
+                        except Exception as e:
+                            logger.warning(
+                                f"[TaskAgent] ⚠️ 删除空会话失败: {s['session_id']}, {e}"
+                            )
+            except Exception as e:
+                logger.warning(f"[TaskAgent] ⚠️ 清理空会话时出错: {e}")
+            
+            logger.info(
+                f"[TaskAgent] ✅ create_new_session 完成: {new_session_id}"
+            )
+            return new_session_id
+            
+        except Exception as e:
+            logger.exception(f"[TaskAgent] ❌ create_new_session 失败: {e}")
+            return None
     
     async def fork_session(
         self,

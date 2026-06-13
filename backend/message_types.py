@@ -56,6 +56,11 @@ class MessageType:
     SESSION_FORK = "session:fork"          # 分叉会话
     SESSION_RENAME = "session:rename"      # 重命名会话
     SESSION_TAG = "session:tag"            # 标记会话
+    SESSION_NEW = "session:new"            # 创建新对话
+    SESSION_CREATED = "session:created"    # 新对话已创建
+
+    # 能力检测
+    CAPABILITIES_READY = "capabilities:ready"  # 模型能力检测完成
 
     # Skills 管理（统一管理所有 skills 的配置和状态）
     SKILLS_LIST = "skills:list"                 # 获取 skills 列表（含配置和状态）
