@@ -198,23 +198,36 @@ class BackendApp:
                     models_to_check.insert(0, current_model)
                 
                 if models_to_check:
-                    # 先加载上次缓存（如果有）
-                    try:
-                        ModelCapabilities.load()
-                        connected = ModelCapabilities.get_connected_models()
-                        if connected:
-                            logger.info(f"[BackendApp] 加载历史缓存: {len(connected)} 个已连接模型")
-                    except Exception:
-                        pass
-                    
-                    # 后台检测，完成后自动广播更新
-                    asyncio.create_task(
-                        self._detect_models_and_broadcast(
-                            models=models_to_check,
-                            base_url=base_url,
-                            auth_token=auth_token,
+                    # 缓存模型 ID 列表，避免后续 _handle_model_list 重复请求 API
+                    ModelCapabilities.set_model_ids(models_to_check)
+
+                    # 先加载上次缓存
+                    ModelCapabilities.load()
+                    connected = ModelCapabilities.get_connected_models()
+                    if connected:
+                        logger.info(f"[BackendApp] 加载历史缓存: {len(connected)} 个已连接模型")
+
+                    # 如果缓存新鲜（4 小时内更新过），直接广播，跳过检测
+                    if ModelCapabilities.is_fresh(max_age_hours=4) and connected:
+                        logger.info(
+                            f"[BackendApp] 缓存新鲜 (<4h)，跳过模型检测，"
+                            f"直接使用 {len(connected)} 个已连接模型"
                         )
-                    )
+                        asyncio.create_task(
+                            self._broadcast_cached_capabilities(
+                                connected=connected,
+                                current_model=current_model,
+                            )
+                        )
+                    else:
+                        # 缓存过期或不存在，后台检测
+                        asyncio.create_task(
+                            self._detect_models_and_broadcast(
+                                models=models_to_check,
+                                base_url=base_url,
+                                auth_token=auth_token,
+                            )
+                        )
                 else:
                     logger.info("[BackendApp] 无可检测的模型，跳过能力检测")
                     
@@ -273,6 +286,45 @@ class BackendApp:
             logger.info("[BackendApp] 已广播 capabilities:ready")
         except Exception as e:
             logger.exception(f"[BackendApp] 模型检测后推送失败: {e}")
+
+    async def _broadcast_cached_capabilities(
+        self,
+        connected: list,
+        current_model: str = "",
+    ) -> None:
+        """直接广播缓存的模型能力（跳过在线检测）
+
+        当缓存新鲜时（<4h），直接复用上次检测结果，无需重新在线检测。
+        前端收到后即可展示模型列表并自动创建会话。
+        """
+        try:
+            from backend.server.message_types import WSMessage, MessageType
+
+            ws_manager = get_ws_manager()
+
+            # 推送模型列表（仅连通模型）
+            msg = WSMessage(
+                type=MessageType.MODEL_LIST,
+                data={
+                    "models": connected,
+                    "current": current_model,
+                },
+            ).to_json()
+            await ws_manager.broadcast(msg)
+            logger.info(
+                f"[BackendApp] 从缓存推送模型列表: "
+                f"{len(connected)} 个可连通模型"
+            )
+
+            # 广播 capabilities:ready 通知前端可以开始新对话
+            ready_msg = WSMessage(
+                type=MessageType.CAPABILITIES_READY,
+                data={"ready": True},
+            ).to_json()
+            await ws_manager.broadcast(ready_msg)
+            logger.info("[BackendApp] 已广播 capabilities:ready（来自缓存）")
+        except Exception as e:
+            logger.exception(f"[BackendApp] 缓存能力广播失败: {e}")
 
     async def stop(self) -> None:
         """停止后端应用"""
@@ -423,13 +475,28 @@ class BackendApp:
         return msg.to_json()
 
     async def _handle_model_list(self, data: dict) -> None:
-        """获取可用模型列表并推送到前端"""
+        """获取可用模型列表并推送到前端
+
+        优先使用启动时缓存的模型 ID 列表（由 _start_agent 预先从 /v1/models 拉取），
+        避免每次前端连接时重复请求 API。缓存为空时才回退到实时请求。
+        """
         ws_manager = get_ws_manager()
         config = self._agent._config if self._agent else None
         base_url = config.base_url if config else ""
         auth_token = config.auth_token if config else ""
         current_model = config.model if config else ""
 
+        # 优先使用缓存的模型 ID 列表（启动时已从 /v1/models 获取）
+        from backend.services.model_capabilities import ModelCapabilities
+        cached_ids = ModelCapabilities.get_model_ids()
+
+        if cached_ids:
+            # 快速路径：使用缓存，无需额外 API 请求
+            msg = self._build_model_list_response(cached_ids, current_model)
+            await ws_manager.broadcast(msg)
+            return
+
+        # 缓存为空时回退到实时请求
         if not base_url:
             fallback = ["deepseek-v4-pro"]
             if current_model and current_model not in fallback:
@@ -440,6 +507,8 @@ class BackendApp:
 
         try:
             models = self._fetch_model_ids(base_url, auth_token)
+            # 拉取成功后缓存，后续请求直接使用
+            ModelCapabilities.set_model_ids(models)
             msg = self._build_model_list_response(models, current_model)
             await ws_manager.broadcast(msg)
         except Exception as e:

@@ -155,7 +155,7 @@ def _check_single_model(
     )
 
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urllib.request.urlopen(req, timeout=8) as resp:
             # 200 → 连通 + 支持图片
             logger.info(f"[ModelCapabilities] ✅ {model_name}: connected=true, vision=true")
             return {
@@ -216,6 +216,7 @@ class ModelCapabilities:
 
     _cache: Dict[str, Any] = {}
     _loaded = False
+    _model_ids: list = []  # 缓存的模型 ID 列表（从 /v1/models 获取）
 
     @classmethod
     def load(cls) -> Dict[str, Any]:
@@ -305,6 +306,31 @@ class ModelCapabilities:
             f"{len(cache)}/={len(models)} 个模型已检测, "
             f"{success_count} 个可连通"
         )
+
+    @classmethod
+    def is_fresh(cls, max_age_hours: float = 4) -> bool:
+        """检查缓存文件是否在指定时间内更新过
+
+        Returns:
+            True: 缓存文件存在且在 max_age_hours 内被修改过
+            False: 缓存不存在或已过期
+        """
+        path = _get_cache_path()
+        if not path.exists():
+            return False
+        mtime = path.stat().st_mtime
+        age_seconds = time.time() - mtime
+        return age_seconds < max_age_hours * 3600
+
+    @classmethod
+    def set_model_ids(cls, model_ids: list) -> None:
+        """缓存从 API 获取的模型 ID 列表"""
+        cls._model_ids = list(model_ids)
+
+    @classmethod
+    def get_model_ids(cls) -> list:
+        """获取缓存的模型 ID 列表"""
+        return list(cls._model_ids)
 
     @classmethod
     def add_model(cls, model_name: str, capability: Dict[str, Any]) -> None:
