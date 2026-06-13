@@ -220,8 +220,18 @@ class BackendApp:
                     models_to_check.insert(0, current_model)
                 
                 if models_to_check:
+                    # 先加载上次缓存（如果有）
+                    try:
+                        ModelCapabilities.load()
+                        connected = ModelCapabilities.get_connected_models()
+                        if connected:
+                            logger.info(f"[BackendApp] 加载历史缓存: {len(connected)} 个已连接模型")
+                    except Exception:
+                        pass
+                    
+                    # 后台检测，完成后自动广播更新
                     asyncio.create_task(
-                        ModelCapabilities.detect_all(
+                        self._detect_models_and_broadcast(
                             models=models_to_check,
                             base_url=base_url,
                             auth_token=auth_token,
@@ -237,6 +247,46 @@ class BackendApp:
             logger.warning(f"[BackendApp] TaskAgent 未启动（SDK 不可用）: {e}")
         except Exception as e:
             logger.warning(f"[BackendApp] TaskAgent 启动失败: {e}")
+
+    async def _detect_models_and_broadcast(
+        self,
+        models: list,
+        base_url: str,
+        auth_token: str,
+    ) -> None:
+        """检测模型能力，完成后主动广播更新到前端"""
+        try:
+            from .model_capabilities import ModelCapabilities
+            from .message_types import WSMessage, MessageType
+            from .config import get_config
+
+            await ModelCapabilities.detect_all(
+                models=models,
+                base_url=base_url,
+                auth_token=auth_token,
+            )
+
+            # 检测完成后，获取过滤后的模型列表并广播给前端
+            connected = ModelCapabilities.get_connected_models()
+            ws_manager = get_ws_manager()
+            config = get_config()
+            current_model = config.model if config else ""
+            
+            # 如果前端已连接，主动推送更新后的模型列表
+            msg = WSMessage(
+                type=MessageType.MODEL_LIST,
+                data={
+                    "models": connected,
+                    "current": current_model,
+                },
+            ).to_json()
+            await ws_manager.broadcast(msg)
+            logger.info(
+                f"[BackendApp] 模型检测完成，推送更新: "
+                f"{len(connected)} 个可连通模型"
+            )
+        except Exception as e:
+            logger.exception(f"[BackendApp] 模型检测后推送失败: {e}")
 
     async def stop(self) -> None:
         """停止后端应用"""
@@ -695,7 +745,7 @@ class BackendApp:
                 connected_models = ModelCapabilities.get_connected_models()
                 if connected_models:
                     models = [m for m in models if m in connected_models]
-                    logger.info(f"[BackendApp] 过滤后模型列表: {len(models)} 个（{len(models)} 个可连通）")
+                    logger.info(f"[BackendApp] 过滤后模型列表: {len(models)} 个（{len(connected_models)} 个可连通）")
             except Exception:
                 pass  # 检测缓存不可用则不过滤
 

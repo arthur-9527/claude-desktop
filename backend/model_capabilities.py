@@ -18,6 +18,7 @@
 """
 
 import json
+import os
 import time
 import asyncio
 import base64
@@ -44,8 +45,17 @@ assert len(base64.b64decode(MIN_TEST_IMAGE_B64)) > 0, "测试图片 base64 无�
 # ===== 缓存管理 =====
 
 def _get_cache_path() -> Path:
-    """获取缓存文件路径"""
-    cache_dir = Path(__file__).parent / ".claude" / "model_cache"
+    """获取缓存文件路径
+
+    优先使用 CLAUDE_CONFIG_DIR 环境变量（由 Electron 注入），
+    确保打包后指向持久化目录而非临时解压目录。
+    """
+    claude_config_dir = os.getenv("CLAUDE_CONFIG_DIR")
+    if claude_config_dir:
+        cache_dir = Path(claude_config_dir) / "model_cache"
+    else:
+        # 开发环境回退
+        cache_dir = Path(__file__).parent / ".claude" / "model_cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
     return cache_dir / "capabilities.json"
 
