@@ -33,7 +33,8 @@ temp/
 .claude/*
 
 # 忽略整个 backend/.claude 目录（包含敏感设置）
-backend/.claude/
+# 使用 /* 模式，这样可以用 ! 恢复白名单文件
+backend/.claude/*
 # 白名单：保留默认配置模板
 !backend/.claude/settings_default.json
 

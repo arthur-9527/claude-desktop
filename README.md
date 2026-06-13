@@ -57,8 +57,8 @@
 ### 1. 克隆仓库
 
 ```bash
-git clone https://github.com/your-username/ai-sidebar-assistant.git
-cd ai-sidebar-assistant
+git clone https://github.com/arthur-9527/claude-desktop.git
+cd claude-desktop
 ```
 
 ### 2. 安装前端依赖
