@@ -20,20 +20,23 @@ from loguru import logger
 def get_data_dir() -> Path:
     """获取数据目录路径（兼容开发环境和 PyInstaller 打包环境）
 
-    开发环境: backend/data/
-    PyInstaller --onedir 打包后: resources/data/
+    开发环境: backend/.claude/data/
+    PyInstaller --onedir 打包后: resources/.claude/data/
+    运行时数据统一放在 .claude/ 下，与源码分离。
     """
     if getattr(sys, 'frozen', False):
         # PyInstaller 打包后: sys.executable 在 ai-backend/ 或 resources/ 下
         exe_dir = Path(sys.executable).parent
-        # --onedir 模式: exe_dir = resources/ai-backend/ → data/ 在 resources/data/
-        # --onefile 旧模式: exe_dir = resources/ → data/ 在 resources/data/
+        # --onedir 模式: exe_dir = resources/ai-backend/
+        # --onefile 旧模式: exe_dir = resources/
         if exe_dir.name in ('ai-backend', 'resources'):
-            return exe_dir.parent / 'data' if exe_dir.name == 'ai-backend' else exe_dir / 'data'
-        return exe_dir / 'data'
+            base_dir = exe_dir.parent if exe_dir.name == 'ai-backend' else exe_dir
+        else:
+            base_dir = exe_dir
+        return base_dir / '.claude' / 'data'
     else:
-        # 开发环境: backend/data/
-        return Path(__file__).parent / 'data'
+        # 开发环境: backend/.claude/data/
+        return Path(__file__).parent.parent / '.claude' / 'data'
 
 
 DB_DIR = get_data_dir()
