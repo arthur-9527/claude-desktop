@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { wsClient } from './ws-client';
 import { marked } from 'marked';
 import { TitleBar } from './components/TitleBar';
@@ -10,6 +10,7 @@ import { HistoryPanel } from './components/HistoryPanel';
 import { useWebSocketHandlers } from './hooks/useWebSocketHandlers';
 import { useDesktopControl } from './hooks/useDesktopControl';
 import { AppContext } from './context/AppContext';
+import { generateId } from './utils/id';
 import type { ImageAttachment, ApprovalData, WsStatus, AppContextType, Message } from './types';
 
 // Marked setup
@@ -27,8 +28,6 @@ export function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [isExecuting, setIsExecuting] = useState(false);
-  const [capabilitiesReady, setCapabilitiesReady] = useState(false);
-  const scrollToBottomRef = useRef<HTMLDivElement | null>(null);
 
   // WS status binding
   useEffect(() => {
@@ -72,7 +71,7 @@ export function App() {
   // Register WS message handlers
   useWebSocketHandlers(
     setWsStatus, setMessages, setStatusHistory, setApprovalData,
-    setCurrentSessionId, setIsExecuting, setCapabilitiesReady,
+    setCurrentSessionId, setIsExecuting,
     setAvailableModels, setCurrentModel,
   );
 
@@ -91,7 +90,7 @@ export function App() {
     }));
 
     setMessages(prev => [...prev, {
-      id: `msg_${Date.now()}`, role: 'user', text, files: fileNames, images: imageInfos,
+      id: generateId('msg'), role: 'user', text, files: fileNames, images: imageInfos,
     }]);
 
     setStatusHistory(['🚀 正在启动...']);
@@ -138,9 +137,9 @@ export function App() {
   const ctx: AppContextType = {
     wsStatus, messages, statusHistory, approvalData, clearApproval,
     currentSessionId, currentModel, availableModels,
-    selectModel, sendMessage, newSession, capabilitiesReady,
+    selectModel, sendMessage, newSession,
     showSettings, setShowSettings, showHistory, setShowHistory,
-    scrollToBottomRef, isExecuting, interruptTask,
+    isExecuting, interruptTask,
   };
 
   return (

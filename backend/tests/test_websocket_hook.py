@@ -1,7 +1,7 @@
 """
-测试 websocket_hook.py 的 event_type 字段是否正确传递
+测试 websocket_hook.py 的日志推送字段
 
-用 importlib 直接加载模块，绕过相对导入问题。
+验证 broadcast_log_entry 调用使用正确的 status/tool_name 参数。
 
 运行: python -X utf8 test_websocket_hook.py
 """
@@ -56,7 +56,6 @@ from models import TaskResult
 
 
 # ===== 使用 importlib 加载 websocket_hook 模块 =====
-# 先 mock 好 .hooks 和 .models 的依赖
 import types
 
 hooks_mod = types.ModuleType("hooks")
@@ -79,11 +78,11 @@ hook_spec.loader.exec_module(hook_mod)
 WebSocketHook = hook_mod.WebSocketHook
 
 
-def test_thinking_event_type():
-    """测试: on_thinking 推送的 extra 应包含 event_type='thinking'"""
+def test_thinking_status():
+    """测试: on_thinking 推送 status='thinking'"""
     print()
     print("=" * 60)
-    print("测试 1: on_thinking -> extra.event_type == 'thinking'")
+    print("测试 1: on_thinking -> status == 'thinking'")
     print("=" * 60)
 
     mock_ws = MockAgentWSManager()
@@ -93,23 +92,22 @@ def test_thinking_event_type():
 
     if mock_ws.log_entries:
         entry = mock_ws.log_entries[-1]
-        extra = entry.get("extra", {})
-        actual = extra.get("event_type")
-        assert actual == "thinking", f"FAIL: event_type={actual}, expected='thinking'"
+        actual = entry.get("status")
+        assert actual == "thinking", f"FAIL: status={actual}, expected='thinking'"
         assert entry["level"] == "debug"
         assert entry["source"] == "agent"
-        print(f"PASS: event_type='{extra['event_type']}', level='{entry['level']}'")
+        print(f"PASS: status='{entry['status']}', level='{entry['level']}'")
     else:
         print("FAIL: no log entries pushed")
         return False
     return True
 
 
-def test_text_event_type():
-    """测试: on_text 推送的 extra 应包含 event_type='text'"""
+def test_text_status():
+    """测试: on_text 推送 status='text'"""
     print()
     print("=" * 60)
-    print("测试 2: on_text -> extra.event_type == 'text'")
+    print("测试 2: on_text -> status == 'text'")
     print("=" * 60)
 
     mock_ws = MockAgentWSManager()
@@ -119,22 +117,21 @@ def test_text_event_type():
 
     if mock_ws.log_entries:
         entry = mock_ws.log_entries[-1]
-        extra = entry.get("extra", {})
-        actual = extra.get("event_type")
-        assert actual == "text", f"FAIL: event_type={actual}, expected='text'"
+        actual = entry.get("status")
+        assert actual == "text", f"FAIL: status={actual}, expected='text'"
         assert entry["level"] == "info"
-        print(f"PASS: event_type='{extra['event_type']}', level='{entry['level']}'")
+        print(f"PASS: status='{entry['status']}', level='{entry['level']}'")
     else:
         print("FAIL: no log entries pushed")
         return False
     return True
 
 
-def test_tool_use_auto_approve_event_type():
-    """测试: on_tool_use (auto_approve=True) 推送的 extra 应包含 event_type='tool_use' 和 tool_name"""
+def test_tool_use_auto_approve():
+    """测试: on_tool_use (auto_approve) 推送 status='tool_use' 和 tool_name"""
     print()
     print("=" * 60)
-    print("测试 3: on_tool_use (auto_approve) -> extra.event_type == 'tool_use'")
+    print("测试 3: on_tool_use (auto_approve) -> status='tool_use' + tool_name")
     print("=" * 60)
 
     mock_ws = MockAgentWSManager()
@@ -150,23 +147,22 @@ def test_tool_use_auto_approve_event_type():
 
     if mock_ws.log_entries:
         entry = mock_ws.log_entries[-1]
-        extra = entry.get("extra", {})
-        actual_type = extra.get("event_type")
-        actual_tool = extra.get("tool_name")
-        assert actual_type == "tool_use", f"FAIL: event_type={actual_type}, expected='tool_use'"
+        actual_status = entry.get("status")
+        actual_tool = entry.get("tool_name")
+        assert actual_status == "tool_use", f"FAIL: status={actual_status}, expected='tool_use'"
         assert actual_tool == "read_file", f"FAIL: tool_name={actual_tool}, expected='read_file'"
-        print(f"PASS: event_type='{actual_type}', tool_name='{actual_tool}', approved=True")
+        print(f"PASS: status='{actual_status}', tool_name='{actual_tool}', result=True")
     else:
         print("FAIL: no log entries pushed")
         return False
     return True
 
 
-def test_tool_result_event_type():
-    """测试: on_tool_result 推送的 extra 应包含 event_type='tool_result'"""
+def test_tool_result_status():
+    """测试: on_tool_result 推送 status='tool_result'"""
     print()
     print("=" * 60)
-    print("测试 4: on_tool_result -> extra.event_type == 'tool_result'")
+    print("测试 4: on_tool_result -> status='tool_result'")
     print("=" * 60)
 
     mock_ws = MockAgentWSManager()
@@ -180,12 +176,10 @@ def test_tool_result_event_type():
 
     if mock_ws.log_entries:
         entry = mock_ws.log_entries[-1]
-        extra = entry.get("extra", {})
-        actual = extra.get("event_type")
-        assert actual == "tool_result", f"FAIL: event_type={actual}, expected='tool_result'"
-        assert extra.get("tool_name") == "read_file"
-        assert extra.get("tool_id") == "tool_abc123"
-        print(f"PASS: event_type='{actual}', tool_name='{extra['tool_name']}'")
+        actual = entry.get("status")
+        assert actual == "tool_result", f"FAIL: status={actual}, expected='tool_result'"
+        assert entry.get("tool_name") == "read_file"
+        print(f"PASS: status='{actual}', tool_name='{entry['tool_name']}'")
     else:
         print("FAIL: no log entries pushed")
         return False
@@ -193,22 +187,28 @@ def test_tool_result_event_type():
 
 
 def test_tool_use_approval_mode():
-    """测试: on_tool_use (auto_approve=False) 应发送审批请求并在超时后取消"""
+    """测试: on_tool_use (no auto_approve) → create_permission_handler 超时触发"""
     print()
     print("=" * 60)
-    print("测试 5: on_tool_use (approval mode) -> approval:request + timeout cancel")
+    print("测试 5: can_use_tool (approval mode) -> approval:request + timeout cancel")
     print("=" * 60)
 
     mock_ws = MockAgentWSManager()
     hook = WebSocketHook(mock_ws, auto_approve_tools=False, approval_timeout=500)
 
-    result = asyncio.run(hook.on_tool_use(
-        tool_name="write_to_file",
-        tool_input={"path": "/tmp/out.txt", "content": "hello"},
-        tool_id="tool_xyz789"
-    ))
+    async def simulate():
+        handler = await hook.create_permission_handler()
+        try:
+            from claude_agent_sdk.types import ToolPermissionContext
+            ctx = ToolPermissionContext()
+        except ImportError:
+            ctx = object()
+        return await handler("write_to_file", {"path": "/tmp/out.txt", "content": "hello"}, ctx)
 
-    assert result is False, f"timeout should return False, got: {result}"
+    result = asyncio.run(simulate())
+
+    # 超时应返回 PermissionResultDeny
+    assert hasattr(result, 'message'), f"should be PermissionResultDeny, got: {type(result)}"
     assert len(mock_ws.approval_requests) == 1, \
         f"should have 1 approval request, got: {len(mock_ws.approval_requests)}"
     assert len(mock_ws.approval_cancels) == 1, \
@@ -217,44 +217,44 @@ def test_tool_use_approval_mode():
     req = mock_ws.approval_requests[0]
     metadata = req.get("metadata", {})
     assert metadata.get("tool_name") == "write_to_file"
-    assert metadata.get("tool_id") == "tool_xyz789"
 
-    print(f"PASS: approval request sent, timeout canceled, approved=False")
+    print(f"PASS: approval request sent, timeout canceled")
 
 
 def test_approval_response_callback():
-    """测试: 前端审批响应 → _on_approval_response 触发 Future"""
+    """测试: 前端审批响应 → Future.set_result(True)"""
     print()
     print("=" * 60)
-    print("测试 6: 审批响应回调 -> Future.set_result(True)")
+    print("测试 6: 审批响应回调 -> Future resolved")
     print("=" * 60)
 
     mock_ws = MockAgentWSManager()
     hook = WebSocketHook(mock_ws, auto_approve_tools=False, approval_timeout=5000)
 
     async def simulate():
-        # 创建审批任务
-        task = asyncio.create_task(hook.on_tool_use(
-            tool_name="read_file",
-            tool_input={"path": "/tmp/test.txt"},
-            tool_id="tool_approve_test"
-        ))
+        handler = await hook.create_permission_handler()
+        try:
+            from claude_agent_sdk.types import ToolPermissionContext
+            ctx = ToolPermissionContext()
+        except ImportError:
+            ctx = object()
 
-        # 等待一小段时间确保审批请求已发送
+        task = asyncio.create_task(handler("read_file", {"path": "/tmp/test.txt"}, ctx))
         await asyncio.sleep(0.1)
 
-        # 模拟前端响应批准
-        hook._on_approval_response({
-            "id": "approval-tool_approve_test",
-            "approved": True
-        })
+        # 模拟前端响应批准（通过 ws_manager 回调调用 _on_approval_response）
+        req = mock_ws.approval_requests[0]
+        approval_id = req.get("id")
+        hook._on_approval_response({"id": approval_id, "approved": True})
 
         result = await task
         return result
 
     result = asyncio.run(simulate())
-    assert result is True, f"should be approved, got: {result}"
-    print(f"PASS: approval response handled, approved={result}")
+    # PermissionResultAllow 应存在
+    assert result is not None
+    assert not hasattr(result, 'message'), "should be Allow, not Deny"
+    print(f"PASS: approval response handled, result={type(result).__name__}")
 
 
 def test_full_lifecycle():
@@ -301,18 +301,18 @@ def test_full_lifecycle():
 if __name__ == "__main__":
     print()
     print("=" * 60)
-    print("WebSocketHook event_type Field Tests")
+    print("WebSocketHook Status Field Tests")
     print("=" * 60)
 
     all_passed = True
     results = []
 
     tests = [
-        ("on_thinking -> event_type=thinking", test_thinking_event_type),
-        ("on_text -> event_type=text", test_text_event_type),
-        ("on_tool_use auto_approve -> event_type=tool_use + tool_name", test_tool_use_auto_approve_event_type),
-        ("on_tool_result -> event_type=tool_result", test_tool_result_event_type),
-        ("on_tool_use approval mode -> request + timeout cancel", test_tool_use_approval_mode),
+        ("on_thinking -> status=thinking", test_thinking_status),
+        ("on_text -> status=text", test_text_status),
+        ("on_tool_use -> status=tool_use + tool_name", test_tool_use_auto_approve),
+        ("on_tool_result -> status=tool_result", test_tool_result_status),
+        ("can_use_tool approval mode -> request + timeout", test_tool_use_approval_mode),
         ("approval response callback -> Future resolved", test_approval_response_callback),
         ("full lifecycle -> scene log show/hide", test_full_lifecycle),
     ]

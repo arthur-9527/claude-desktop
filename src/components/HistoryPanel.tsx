@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { IconClock, IconX } from '@tabler/icons-react';
+import { IconClock } from '@tabler/icons-react';
 import { useApp } from '../context/AppContext';
+import { PanelHeader } from './PanelHeader';
 import { wsClient } from '../ws-client';
 
 interface SessionInfo {
@@ -61,15 +62,7 @@ export function HistoryPanel() {
 
   return (
     <div className="history-panel open">
-      <div className="settings-header">
-        <h2>
-          <IconClock size={16} stroke={1.5} />
-          <span> 历史会话</span>
-        </h2>
-        <button className="header-btn" onClick={() => setShowHistory(false)}>
-          <IconX size={14} stroke={1.5} />
-        </button>
-      </div>
+      <PanelHeader icon={<IconClock size={16} stroke={1.5} />} title="历史会话" onClose={() => setShowHistory(false)} />
       <div className="history-list">
         {sessions.length === 0 ? (
           <div className="history-empty">暂无历史会话</div>

@@ -592,16 +592,11 @@ class SessionStore:
             删除数量
         """
         try:
-            count_row = self._db.conn.execute(
-                "SELECT COUNT(*) as cnt FROM images WHERE session_id = ?",
-                (session_id,),
-            ).fetchone()
-            count = count_row["cnt"] if count_row else 0
-
-            self._db.conn.execute(
+            cursor = self._db.conn.execute(
                 "DELETE FROM images WHERE session_id = ?",
                 (session_id,),
             )
+            count = cursor.rowcount
             self._db.conn.commit()
             logger.info(
                 f"[SessionStore] 🗑️ delete_images | "
@@ -624,25 +619,17 @@ class SessionStore:
         Returns:
             是否成功
         """
-        msg_count_before = self.get_message_count(session_id)
-        logger.info(
-            f"[SessionStore] 🗑️ delete_messages | "
-            f"session_id={session_id} | 操作=硬删除 | "
-            f"删除前消息数={msg_count_before}"
-        )
         try:
-            self._db.conn.execute(
+            cursor = self._db.conn.execute(
                 "DELETE FROM messages WHERE session_id = ?",
                 (session_id,),
             )
+            deleted = cursor.rowcount
             self._db.conn.commit()
-            msg_count_after = self.get_message_count(session_id)
             logger.info(
                 f"[SessionStore] ✅ delete_messages 成功 | "
                 f"session_id={session_id} | "
-                f"已删除={msg_count_before}条 | "
-                f"删除后消息数={msg_count_after} | "
-                f"验证={'通过' if msg_count_after == 0 else '⚠️ 仍有残留'}"
+                f"已删除={deleted}条"
             )
             return True
         except Exception as e:

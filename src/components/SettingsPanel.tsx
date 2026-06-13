@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { IconSettings, IconX } from '@tabler/icons-react';
+import { IconSettings } from '@tabler/icons-react';
 import { useApp } from '../context/AppContext';
+import { PanelHeader } from './PanelHeader';
 import { wsClient } from '../ws-client';
 import { SkillCategoryCard, CategoryItem, SkillConfigItem } from './SkillCategoryCard';
 
@@ -110,12 +111,7 @@ export function SettingsPanel() {
 
   return (
     <div className="settings-panel open">
-      <div className="settings-header">
-        <h2><IconSettings size={16} stroke={1.5} /><span> Skills 设置</span></h2>
-        <button className="header-btn" onClick={() => setShowSettings(false)}>
-          <IconX size={14} stroke={1.5} />
-        </button>
-      </div>
+      <PanelHeader icon={<IconSettings size={16} stroke={1.5} />} title="Skills 设置" onClose={() => setShowSettings(false)} />
       <div className="settings-content">
         {categories.length === 0 && (
           <div className="settings-empty">

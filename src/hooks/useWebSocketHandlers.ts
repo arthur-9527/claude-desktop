@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { wsClient } from '../ws-client';
 import { parseImagesFromRaw } from '../utils/image';
+import { generateId } from '../utils/id';
 import type { Message, ApprovalData } from '../types';
 
 /**
@@ -15,14 +16,10 @@ export function useWebSocketHandlers(
   setApprovalData: React.Dispatch<React.SetStateAction<ApprovalData | null>>,
   setCurrentSessionId: React.Dispatch<React.SetStateAction<string | null>>,
   setIsExecuting: React.Dispatch<React.SetStateAction<boolean>>,
-  setCapabilitiesReady: React.Dispatch<React.SetStateAction<boolean>>,
   setAvailableModels: React.Dispatch<React.SetStateAction<string[]>>,
   setCurrentModel: React.Dispatch<React.SetStateAction<string>>,
 ) {
-  const msgIdCounter = useRef(0);
-
   useEffect(() => {
-    const nextId = () => `msg_${++msgIdCounter.current}`;
 
     const handlers: Array<[string, (data: Record<string, unknown>) => void]> = [
       ['log:entry', (data) => {
@@ -60,7 +57,7 @@ export function useWebSocketHandlers(
           const panelHtml = data.panel_html as Record<string, unknown> | undefined;
           const duration = data.duration_ms as number || 0;
           setMessages(prev => [...prev, {
-            id: nextId(), role: 'assistant', text: content, panelHtml, durationMs: duration,
+            id: generateId('msg'), role: 'assistant', text: content, panelHtml, durationMs: duration,
           }]);
           const openHtmlPopup = window.electronAPI?.openHtmlPopup;
           if (panelHtml?.html && openHtmlPopup) {
@@ -68,7 +65,7 @@ export function useWebSocketHandlers(
           }
         } else {
           const error = (data.error as string) || '未知错误';
-          setMessages(prev => [...prev, { id: nextId(), role: 'assistant', text: `执行失败: ${error}` }]);
+          setMessages(prev => [...prev, { id: generateId('msg'), role: 'assistant', text: `执行失败: ${error}` }]);
         }
       }],
       ['html:show', (data) => {
@@ -88,9 +85,9 @@ export function useWebSocketHandlers(
           source: (data.source as string) || 'system',
         };
         if (img.source === 'user') {
-          setMessages(prev => [...prev, { id: nextId(), role: 'user', text: '', images: [img] }]);
+          setMessages(prev => [...prev, { id: generateId('msg'), role: 'user', text: '', images: [img] }]);
         } else {
-          setMessages(prev => [...prev, { id: nextId(), role: 'assistant', text: '', images: [img] }]);
+          setMessages(prev => [...prev, { id: generateId('msg'), role: 'assistant', text: '', images: [img] }]);
         }
       }],
       ['session:messages', (data) => {
@@ -106,20 +103,19 @@ export function useWebSocketHandlers(
           const rawMessage = m.raw_message as string | undefined;
           if (!content && msgType !== 'thinking') return;
           if (role === 'user' || msgType === 'user') {
-            newMsgs.push({ id: nextId(), role: 'user', text: content, images: parseImagesFromRaw(rawMessage) });
+            newMsgs.push({ id: generateId('msg'), role: 'user', text: content, images: parseImagesFromRaw(rawMessage) });
           } else if (msgType !== 'tool_use') {
             let panelHtml: Record<string, unknown> | undefined;
             if (rawMessage) {
               try { const p = JSON.parse(rawMessage); if (p.panel_html) panelHtml = p.panel_html; } catch {}
             }
-            newMsgs.push({ id: nextId(), role: 'assistant', text: content, panelHtml });
+            newMsgs.push({ id: generateId('msg'), role: 'assistant', text: content, panelHtml });
           }
         });
         setMessages(newMsgs);
         setStatusHistory([]);
       }],
       ['capabilities:ready', () => {
-        setCapabilitiesReady(true);
         wsClient.send('session:new', {});
       }],
       ['session:created', (data) => {
@@ -140,7 +136,7 @@ export function useWebSocketHandlers(
         setApprovalData(null);
         setIsExecuting(false);
         const error = (data.error as string) || '系统错误';
-        setMessages(prev => [...prev, { id: nextId(), role: 'assistant', text: `系统错误: ${error}` }]);
+        setMessages(prev => [...prev, { id: generateId('msg'), role: 'assistant', text: `系统错误: ${error}` }]);
       }],
       ['model:list', (data) => {
         const models = (data.models as string[]) || [];

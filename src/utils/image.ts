@@ -4,13 +4,11 @@
  * 提供图片压缩、缩略图生成等前端图片处理能力。
  */
 
-/**
- * 生成唯一图片 ID
- */
+import { generateId } from './id';
+
+/** @deprecated 使用 generateId('img') 替代 */
 export function generateImageId(): string {
-  const arr = new Uint8Array(12);
-  crypto.getRandomValues(arr);
-  return 'img_' + Array.from(arr).map(b => b.toString(16).padStart(2, '0')).join('');
+  return generateId('img');
 }
 
 /**

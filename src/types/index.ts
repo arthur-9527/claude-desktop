@@ -62,12 +62,10 @@ export interface AppContextType {
   selectModel: (model: string) => void;
   sendMessage: (text: string, images: ImageAttachment[], files: File[]) => void;
   newSession: () => void;
-  capabilitiesReady: boolean;
   isExecuting: boolean;
   interruptTask: () => void;
   showSettings: boolean;
   setShowSettings: (v: boolean) => void;
   showHistory: boolean;
   setShowHistory: (v: boolean) => void;
-  scrollToBottomRef: React.RefObject<HTMLDivElement | null>;
 }
