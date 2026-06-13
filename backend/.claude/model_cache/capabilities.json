@@ -3,54 +3,54 @@
     "connected": false,
     "vision": null,
     "error": "HTTP 500: {\"error\":{\"message\":\"litellm.InternalServerError: InternalServerError: OpenAIException - Connection ",
-    "checked_at": 1781350957.7585914
+    "checked_at": 1781351969.6767554
   },
   "ui-tars": {
     "connected": false,
     "vision": null,
     "error": "timed out",
-    "checked_at": 1781350957.7587285
+    "checked_at": 1781351969.6769354
   },
   "glm-5.1": {
     "connected": true,
     "vision": false,
     "error": "{\"error\":{\"message\":\"litellm.BadRequestError: OpenAIException - Invalid content type. image_url is only supported by certain models. Received Model Group=glm-5.1\\nAvailable Model Group Fallbacks=None\"",
-    "checked_at": 1781350957.7588332
+    "checked_at": 1781351969.677217
   },
   "glm-5": {
     "connected": true,
     "vision": false,
     "error": "{\"error\":{\"message\":\"litellm.BadRequestError: OpenAIException - Invalid content type. image_url is only supported by certain models. Received Model Group=glm-5\\nAvailable Model Group Fallbacks=None\",\"",
-    "checked_at": 1781350957.7589316
+    "checked_at": 1781351969.6773937
   },
   "gemini": {
     "connected": false,
     "vision": null,
     "error": "HTTP 503: {\"error\":{\"message\":\"litellm.ServiceUnavailableError: ServiceUnavailableError: OpenAIException - No ",
-    "checked_at": 1781350957.7590258
+    "checked_at": 1781351969.6776028
   },
   "kimi-k2.5": {
     "connected": true,
     "vision": false,
     "error": "{\"error\":{\"message\":\"litellm.BadRequestError: OpenAIException - Invalid content type. image_url is only supported by certain models. Received Model Group=kimi-k2.5\\nAvailable Model Group Fallbacks=Non",
-    "checked_at": 1781350957.7591903
+    "checked_at": 1781351969.6777964
   },
   "minimax-m2.5": {
     "connected": true,
     "vision": false,
     "error": "{\"error\":{\"message\":\"litellm.BadRequestError: OpenAIException - Invalid content type. image_url is only supported by certain models. Received Model Group=minimax-m2.5\\nAvailable Model Group Fallbacks=",
-    "checked_at": 1781350957.7592988
+    "checked_at": 1781351969.6779656
   },
   "deepseek-v4-flash": {
     "connected": true,
     "vision": false,
     "error": "{\"error\":{\"message\":\"litellm.BadRequestError: OpenAIException - Failed to deserialize the JSON body into the target type: messages[0]: unknown variant `image_url`, expected `text` at line 1 column 196",
-    "checked_at": 1781350957.759393
+    "checked_at": 1781351969.6782525
   },
   "deepseek-v4-pro": {
     "connected": true,
     "vision": false,
     "error": "{\"error\":{\"message\":\"litellm.BadRequestError: OpenAIException - Failed to deserialize the JSON body into the target type: messages[0]: unknown variant `image_url`, expected `text` at line 1 column 196",
-    "checked_at": 1781350957.7594864
+    "checked_at": 1781351969.678427
   }
 }

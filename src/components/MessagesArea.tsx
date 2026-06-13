@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { IconSparkles, IconMessageDots } from '@tabler/icons-react';
 import { marked } from 'marked';
 import { useApp } from '../App';
-import type { Message } from '../App';
+import type { Message } from '../types';
 
 export function MessagesArea() {
   const { messages } = useApp();

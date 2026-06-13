@@ -755,83 +755,74 @@ class BackendApp:
 
     # ===== 模型列表处理器 =====
 
-    async def _handle_model_list(self, data: dict) -> None:
-        """获取可用模型列表
-
-        从配置的 ANTHROPIC_BASE_URL/v1/models 获取模型列表，
-        并通过 WebSocket 返回给前端。
+    @staticmethod
+    def _fetch_model_ids(base_url: str, auth_token: str) -> list:
+        """从 API 获取所有可用模型 ID 列表
+        
+        Args:
+            base_url: API 基础 URL
+            auth_token: 认证 token
+        
+        Returns:
+            模型 ID 列表
         """
+        import urllib.request
+        url = f"{base_url.rstrip('/')}/v1/models"
+        req = urllib.request.Request(url)
+        req.add_header("Authorization", f"Bearer {auth_token}")
+        logger.info(f"[BackendApp] 请求模型列表: {url}")
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            body = json.loads(resp.read().decode())
+            raw_models = body.get("data", [])
+            return [m["id"] for m in raw_models if isinstance(m, dict) and m.get("id")]
+
+    def _build_model_list_response(self, models: list, current_model: str) -> str:
+        """构建模型列表响应消息
+        
+        过滤只保留连通的模型。
+        """
+        try:
+            from .model_capabilities import ModelCapabilities
+            connected = ModelCapabilities.get_connected_models()
+            if connected:
+                models = [m for m in models if m in connected]
+                logger.info(
+                    f"[BackendApp] 过滤后模型列表: {len(models)} 个 "
+                    f"（{len(connected)} 个可连通）"
+                )
+        except Exception:
+            pass
+
+        from .message_types import WSMessage, MessageType
+        msg = WSMessage(
+            type=MessageType.MODEL_LIST,
+            data={"models": models, "current": current_model},
+        )
+        return msg.to_json()
+
+    async def _handle_model_list(self, data: dict) -> None:
+        """获取可用模型列表并推送到前端"""
         ws_manager = get_ws_manager()
         config = self._agent._config if self._agent else None
+        base_url = config.base_url if config else ""
+        auth_token = config.auth_token if config else ""
+        current_model = config.model if config else ""
+
+        if not base_url:
+            fallback = ["deepseek-v4-pro"]
+            if current_model and current_model not in fallback:
+                fallback.insert(0, current_model)
+            msg = self._build_model_list_response(fallback, current_model)
+            await ws_manager.broadcast(msg)
+            return
 
         try:
-            import urllib.request
-            import urllib.error
-
-            base_url = config.base_url if config else ""
-            auth_token = config.auth_token if config else ""
-            current_model = config.model if config else ""
-
-            if not base_url:
-                # 无 base_url，返回默认列表
-                fallback_models = ["deepseek-v4-pro"]
-                if current_model and current_model not in fallback_models:
-                    fallback_models.insert(0, current_model)
-                from .message_types import WSMessage, MessageType
-                msg = WSMessage(
-                    type=MessageType.MODEL_LIST,
-                    data={
-                        "models": fallback_models,
-                        "current": current_model,
-                    },
-                ).to_json()
-                await ws_manager.broadcast(msg)
-                return
-
-            url = f"{base_url.rstrip('/')}/v1/models"
-            req = urllib.request.Request(url)
-            req.add_header("Authorization", f"Bearer {auth_token}")
-
-            logger.info(f"[BackendApp] 请求模型列表: {url}")
-
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                body = json.loads(resp.read().decode())
-                # 格式: {"data": [{"id": "model-name", ...}], "object": "list"}
-                raw_models = body.get("data", [])
-                models = [m["id"] for m in raw_models if isinstance(m, dict) and m.get("id")]
-
-            # 过滤：只显示能连通的模型
-            try:
-                from .model_capabilities import ModelCapabilities
-                connected_models = ModelCapabilities.get_connected_models()
-                if connected_models:
-                    models = [m for m in models if m in connected_models]
-                    logger.info(f"[BackendApp] 过滤后模型列表: {len(models)} 个（{len(connected_models)} 个可连通）")
-            except Exception:
-                pass  # 检测缓存不可用则不过滤
-
-            logger.info(f"[BackendApp] 模型列表: {len(models)} 个模型")
-
-            from .message_types import WSMessage, MessageType
-            msg = WSMessage(
-                type=MessageType.MODEL_LIST,
-                data={
-                    "models": models,
-                    "current": current_model,
-                },
-            ).to_json()
+            models = self._fetch_model_ids(base_url, auth_token)
+            msg = self._build_model_list_response(models, current_model)
             await ws_manager.broadcast(msg)
-
-        except urllib.error.URLError as e:
-            logger.warning(f"[BackendApp] 获取模型列表网络错误: {e}")
-            await ws_manager.broadcast_system_error(
-                error=f"获取模型列表失败（网络错误）: {e}"
-            )
         except Exception as e:
-            logger.exception(f"[BackendApp] 获取模型列表异常: {e}")
-            await ws_manager.broadcast_system_error(
-                error=f"获取模型列表失败: {e}"
-            )
+            logger.warning(f"[BackendApp] 获取模型列表失败: {e}")
+            await ws_manager.broadcast_system_error(error=f"获取模型列表失败: {e}")
 
     async def run_forever(self) -> None:
         """运行直到收到停止信号"""

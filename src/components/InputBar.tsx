@@ -1,7 +1,8 @@
 import React, { useState, useRef, useCallback } from 'react';
 import { IconArrowUp, IconPhoto, IconPlayerStop } from '@tabler/icons-react';
-import { useApp, generateImageId, compressImage, generateThumbnail } from '../App';
-import type { ImageAttachment } from '../App';
+import { useApp } from '../App';
+import { generateImageId, compressImage, generateThumbnail } from '../utils/image';
+import type { ImageAttachment } from '../types';
 
 export function InputBar() {
   const {
