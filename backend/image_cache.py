@@ -122,10 +122,31 @@ class ImageCache:
 
         if total_mb > self._max_size_mb:
             logger.warning(
-                f"[ImageCache] ⚠️ 内存占用 {total_mb:.1f}MB 超过限制 {self._max_size_mb}MB，请考虑清理"
+                f"[ImageCache] ⚠️ 内存占用 {total_mb:.1f}MB 超过限制 {self._max_size_mb}MB，自动清理..."
             )
+            self._evict_lru()
 
         return True
+
+    def _evict_lru(self) -> None:
+        """LRU 淘汰：删除最旧的条目直到低于 80% 限制"""
+        target_bytes = int(self._max_size_mb * 0.8 * 1024 * 1024)
+        if self._total_bytes <= target_bytes:
+            return
+
+        sorted_items = sorted(self._store.items(), key=lambda x: x[1].created_at)
+        evicted = 0
+        for img_id, cached in sorted_items:
+            if self._total_bytes <= target_bytes:
+                break
+            self.delete(img_id)
+            evicted += 1
+
+        if evicted:
+            logger.info(
+                f"[ImageCache] LRU 淘汰完成: {evicted} 张, "
+                f"释放后 {self._total_bytes / (1024 * 1024):.1f}MB"
+            )
 
     def set_with_persist(
         self,

@@ -57,6 +57,18 @@ class AgentWSManager:
         
         # 消息处理回调（用于处理前端发来的消息）
         self._message_handlers: Dict[str, Callable] = {}
+
+        # 内置技能消息处理器（字典路由，避免 if-elif 链）
+        self._skill_handlers: Dict[str, Callable] = {
+            MessageType.SKILLS_LIST: lambda d: self._handle_skills_list(),
+            MessageType.SKILLS_TOGGLE: self._handle_skills_toggle,
+            MessageType.SKILLS_CONFIG: self._handle_skills_config,
+            MessageType.SKILLS_START: self._handle_skills_start,
+            MessageType.SKILLS_STOP: self._handle_skills_stop,
+            MessageType.SKILL_CONFIG_LIST: lambda d: self._handle_skill_config_list(),
+            MessageType.SKILL_CONFIG_GET: self._handle_skill_config_get,
+            MessageType.SKILL_CONFIG_SET: self._handle_skill_config_set,
+        }
         
         logger.info("[AgentWSManager] 初始化完成")
     
@@ -411,32 +423,10 @@ class AgentWSManager:
                     self._on_approval_response(msg_data)
                 return
             
-            # 处理 Skills 管理消息（通用路由，统一管理所有 skills）
-            if msg_type == MessageType.SKILLS_LIST:
-                await self._handle_skills_list()
-                return
-            elif msg_type == MessageType.SKILLS_TOGGLE:
-                await self._handle_skills_toggle(msg_data)
-                return
-            elif msg_type == MessageType.SKILLS_CONFIG:
-                await self._handle_skills_config(msg_data)
-                return
-            elif msg_type == MessageType.SKILLS_START:
-                await self._handle_skills_start(msg_data)
-                return
-            elif msg_type == MessageType.SKILLS_STOP:
-                await self._handle_skills_stop(msg_data)
-                return
-
-            # 处理技能级别配置管理
-            elif msg_type == MessageType.SKILL_CONFIG_LIST:
-                await self._handle_skill_config_list()
-                return
-            elif msg_type == MessageType.SKILL_CONFIG_GET:
-                await self._handle_skill_config_get(msg_data)
-                return
-            elif msg_type == MessageType.SKILL_CONFIG_SET:
-                await self._handle_skill_config_set(msg_data)
+            # Skills / Config 消息（字典路由）
+            skill_handler = self._skill_handlers.get(msg_type)
+            if skill_handler:
+                await skill_handler(msg_data)
                 return
 
             # 调用注册的处理器

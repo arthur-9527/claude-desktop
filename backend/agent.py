@@ -632,189 +632,47 @@ class TaskAgent:
             client: SessionClient 实例
             prompt: 用户输入文本
             result: 执行结果
-            images: 图片数据列表（可选），每项包含 image_id, thumbnail, width, height, format
+            images: 图片数据列表（可选）
         """
         logger.info(
             f"[TaskAgent] 🔄 _sync_to_db 开始 | "
-            f"client_sdk_sid={client._sdk_session_id} | "
-            f"result_session_id={result.metadata.get('session_id')} | "
-            f"prompt_len={len(prompt)} | "
+            f"sdk_sid={client._sdk_session_id} | "
             f"result_success={result.success} | "
-            f"result_content_len={len(result.content) if result.content else 0} | "
             f"tool_calls={len(result.metadata.get('tool_calls', []))} | "
-            f"images={len(images) if images else 0} | "
-            f"num_turns={result.metadata.get('num_turns', 1)}"
+            f"images={len(images) if images else 0}"
         )
         try:
             store = get_session_store()
             sdk_sid = client._sdk_session_id or result.metadata.get("session_id")
 
             if not sdk_sid:
-                logger.warning(
-                    f"[TaskAgent] ⚠️ _sync_to_db 跳过 | "
-                    f"sdk_sid为空！client._sdk_session_id={client._sdk_session_id}, "
-                    f"result.session_id={result.metadata.get('session_id')}"
-                )
+                logger.warning("[TaskAgent] ⚠️ _sync_to_db 跳过: sdk_sid为空")
                 return
 
-            logger.info(
-                f"[TaskAgent] 🔄 _sync_to_db | "
-                f"使用 sdk_sid={sdk_sid} | "
-                f"来源={'client._sdk_session_id' if client._sdk_session_id else 'result.metadata'}"
-            )
+            # 建立反向映射
+            self._update_sdk_sid_mapping(client, sdk_sid)
 
-            # 建立 SDK UUID → 自定义 key 的反向映射（用于 delete 时 ID 解析）
-            custom_key = client.session_id
-            if sdk_sid != custom_key:
-                self._sdk_sid_to_custom_key[sdk_sid] = custom_key
-                logger.debug(
-                    f"[TaskAgent] 🔄 _sync_to_db 反向映射: "
-                    f"{sdk_sid} → {custom_key}"
-                )
-
+            existing_msg_count = store.get_message_count(sdk_sid)
             now = time.time()
 
-            # 🔧 修复：查询 DB 中当前 session 已有的消息数量，用于计算正确的 turn_index
-            # SDK 的 num_turns 是本轮对话的轮数（非累积值），不能直接用于 turn_index
-            existing_msg_count = store.get_message_count(sdk_sid)
-            logger.info(
-                f"[TaskAgent] 🔄 _sync_to_db | "
-                f"DB中已有消息数={existing_msg_count} | "
-                f"SDK_num_turns={result.metadata.get('num_turns', 1)}"
-            )
-            
-            # turn_index 从已有消息数开始递增
-            user_turn_index = existing_msg_count
-            assistant_turn_index = existing_msg_count + 1
+            # 步骤1: 同步 session 元数据
+            self._save_session_meta(store, sdk_sid, prompt, result, existing_msg_count, now)
 
-            # 1. 同步 session 元数据
-            logger.info(
-                f"[TaskAgent] 📝 _sync_to_db 步骤1/4: upsert_session | "
-                f"sdk_sid={sdk_sid} | "
-                f"first_prompt={prompt[:80]} | "
-                f"accumulated_turns={existing_msg_count // 2 + 1}"
-            )
-            store.upsert_session({
-                "session_id": sdk_sid,
-                "summary": prompt[:200] if prompt else "",
-                "first_prompt": prompt,
-                "last_modified": now,
-                "created_at": result.metadata.get("created_at", now),
-                "total_turns": existing_msg_count // 2 + 1,  # 累积轮数 = 已有消息数/2 + 本轮
-                "total_cost_usd": result.metadata.get("total_cost_usd", 0.0),
-                "metadata": result.metadata,
-            })
+            # 步骤2: 保存用户消息 + 图片
+            user_turn = existing_msg_count
+            self._save_user_message(store, sdk_sid, prompt, images, user_turn)
+            self._persist_images(sdk_sid, images)
 
-            # 2. 保存 user 消息（含图片数据在 raw_message 中）
-            raw_message = None
-            if images:
-                # 将图片数据嵌入 raw_message（只保存缩略图，原图在图片预览时从 ImageCache 获取）
-                raw_message = json.dumps({
-                    "content": prompt,
-                    "images": [
-                        {
-                            "image_id": img.get("image_id", ""),
-                            "thumbnail": img.get("thumbnail", ""),
-                            "width": img.get("width", 0),
-                            "height": img.get("height", 0),
-                            "format": img.get("format", "webp"),
-                        }
-                        for img in images
-                    ],
-                }, ensure_ascii=False)
-            
-            logger.info(
-                f"[TaskAgent] 💾 _sync_to_db 步骤2/4: save_message(user) | "
-                f"sdk_sid={sdk_sid} | "
-                f"turn_index={user_turn_index} (基于已有{existing_msg_count}条消息) | "
-                f"has_images={images is not None and len(images) > 0}"
-            )
-            store.save_message(
-                session_id=sdk_sid,
-                msg_type="user",
-                role="user",
-                content=prompt,
-                raw_message=raw_message,
-                turn_index=user_turn_index,
-            )
-
-            # 2.5. 持久化图片到数据库（原图 + 缩略图）
-            if images:
-                from .image_cache import get_image_cache
-                cache = get_image_cache()
-                for img in images:
-                    try:
-                        cache.set_with_persist(
-                            image_id=img.get("image_id", ""),
-                            session_id=sdk_sid,
-                            base64_data=img.get("base64_data", ""),
-                            width=img.get("width", 0),
-                            height=img.get("height", 0),
-                            thumbnail=img.get("thumbnail", ""),
-                            format=img.get("format", "jpeg"),
-                        )
-                        logger.debug(
-                            f"[TaskAgent] 💾 图片已持久化: id={img.get('image_id', '')}, "
-                            f"session={sdk_sid}"
-                        )
-                    except Exception as img_e:
-                        logger.warning(f"[TaskAgent] 图片持久化失败: {img_e}")
-
-            # 3. 保存 assistant 消息（仅工具调用和最终回复，不保存思考过程）
+            # 步骤3: 保存助手消息
             if result.success:
-                tool_calls = result.metadata.get("tool_calls", [])
+                self._save_assistant_messages(store, sdk_sid, result, user_turn + 1)
 
-                logger.info(
-                    f"[TaskAgent] 💾 _sync_to_db 步骤3/4: save_message(assistant) | "
-                    f"sdk_sid={sdk_sid} | "
-                    f"tool_calls_count={len(tool_calls)} | "
-                    f"has_content={result.content is not None and len(result.content) > 0}"
-                )
-
-                # 工具调用
-                for tc in tool_calls:
-                    store.save_message(
-                        session_id=sdk_sid,
-                        msg_type="tool_use",
-                        role="assistant",
-                        content=json.dumps(tc, ensure_ascii=False),
-                        turn_index=assistant_turn_index,
-                    )
-
-                # 最终回复（含 panel_html）
-                if result.content or result.panel_html:
-                    raw_assistant = None
-                    if result.panel_html:
-                        raw_assistant = json.dumps({
-                            "content": result.content,
-                            "panel_html": result.panel_html,
-                        }, ensure_ascii=False)
-                    store.save_message(
-                        session_id=sdk_sid,
-                        msg_type="assistant",
-                        role="assistant",
-                        content=result.content or "",
-                        raw_message=raw_assistant,
-                        turn_index=assistant_turn_index,
-                    )
-            else:
-                logger.warning(
-                    f"[TaskAgent] ⚠️ _sync_to_db 步骤3/4 跳过 | "
-                    f"result.success=False, 不保存assistant消息"
-                )
-
-            # 验证保存结果
+            # 步骤4: 验证 + 保存上下文记忆
             total_msgs = store.get_message_count(sdk_sid)
-            expected_msgs = existing_msg_count + 2  # 期望：原消息数 + user + assistant
             logger.info(
-                f"[TaskAgent] ✅ _sync_to_db 步骤4/4: 已完成 | "
-                f"sdk_sid={sdk_sid} | "
-                f"DB中总消息数={total_msgs} | "
-                f"期望={expected_msgs} | "
-                f"验证={'通过' if total_msgs >= expected_msgs else '⚠️ 可能丢失了' + str(expected_msgs - total_msgs) + '条'}"
+                f"[TaskAgent] ✅ _sync_to_db 完成 | sdk_sid={sdk_sid} | "
+                f"msgs={total_msgs}"
             )
-            
-            # 4. 保存跨 session 记忆索引（供 AI 自主检索）
             self._save_context_memory(
                 sdk_sid=sdk_sid,
                 prompt=prompt,
@@ -823,6 +681,105 @@ class TaskAgent:
             )
         except Exception as e:
             logger.error(f"[TaskAgent] ❌ _sync_to_db 失败 | error={e}")
+
+    def _update_sdk_sid_mapping(self, client: "SessionClient", sdk_sid: str) -> None:
+        """建立 SDK UUID → 自定义 key 的反向映射"""
+        custom_key = client.session_id
+        if sdk_sid != custom_key:
+            self._sdk_sid_to_custom_key[sdk_sid] = custom_key
+
+    def _save_session_meta(
+        self, store, sdk_sid: str, prompt: str,
+        result: "TaskResult", existing_msg_count: int, now: float,
+    ) -> None:
+        store.upsert_session({
+            "session_id": sdk_sid,
+            "summary": prompt[:200] if prompt else "",
+            "first_prompt": prompt,
+            "last_modified": now,
+            "created_at": result.metadata.get("created_at", now),
+            "total_turns": existing_msg_count // 2 + 1,
+            "total_cost_usd": result.metadata.get("total_cost_usd", 0.0),
+            "metadata": result.metadata,
+        })
+
+    @staticmethod
+    def _save_user_message(
+        store, sdk_sid: str, prompt: str,
+        images: Optional[List[Dict[str, Any]]], turn_index: int,
+    ) -> None:
+        raw_message = None
+        if images:
+            raw_message = json.dumps({
+                "content": prompt,
+                "images": [
+                    {
+                        "image_id": img.get("image_id", ""),
+                        "thumbnail": img.get("thumbnail", ""),
+                        "width": img.get("width", 0),
+                        "height": img.get("height", 0),
+                        "format": img.get("format", "webp"),
+                    }
+                    for img in images
+                ],
+            }, ensure_ascii=False)
+        store.save_message(
+            session_id=sdk_sid,
+            msg_type="user",
+            role="user",
+            content=prompt,
+            raw_message=raw_message,
+            turn_index=turn_index,
+        )
+
+    @staticmethod
+    def _persist_images(sdk_sid: str, images: Optional[List[Dict[str, Any]]]) -> None:
+        if not images:
+            return
+        from .image_cache import get_image_cache
+        cache = get_image_cache()
+        for img in images:
+            try:
+                cache.set_with_persist(
+                    image_id=img.get("image_id", ""),
+                    session_id=sdk_sid,
+                    base64_data=img.get("base64_data", ""),
+                    width=img.get("width", 0),
+                    height=img.get("height", 0),
+                    thumbnail=img.get("thumbnail", ""),
+                    format=img.get("format", "jpeg"),
+                )
+            except Exception as e:
+                logger.warning(f"[TaskAgent] 图片持久化失败: {e}")
+
+    @staticmethod
+    def _save_assistant_messages(
+        store, sdk_sid: str, result: "TaskResult", turn_index: int,
+    ) -> None:
+        tool_calls = result.metadata.get("tool_calls", [])
+        for tc in tool_calls:
+            store.save_message(
+                session_id=sdk_sid,
+                msg_type="tool_use",
+                role="assistant",
+                content=json.dumps(tc, ensure_ascii=False),
+                turn_index=turn_index,
+            )
+        if result.content or result.panel_html:
+            raw_assistant = None
+            if result.panel_html:
+                raw_assistant = json.dumps({
+                    "content": result.content,
+                    "panel_html": result.panel_html,
+                }, ensure_ascii=False)
+            store.save_message(
+                session_id=sdk_sid,
+                msg_type="assistant",
+                role="assistant",
+                content=result.content or "",
+                raw_message=raw_assistant,
+                turn_index=turn_index,
+            )
     
     def _save_context_memory(
         self,
