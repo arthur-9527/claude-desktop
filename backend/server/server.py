@@ -194,6 +194,19 @@ class BackendServer:
             # 发送欢迎消息
             await self._send_welcome(websocket)
 
+            # 如果模型能力已就绪，补发 capabilities:ready（解决前端晚连竞态）
+            try:
+                from backend.services.model_capabilities import ModelCapabilities
+                if ModelCapabilities.get_connected_models():
+                    from backend.server.message_types import MessageType, WSMessage
+                    await websocket.send(WSMessage(
+                        type=MessageType.CAPABILITIES_READY,
+                        data={"ready": True},
+                    ).to_json())
+                    logger.debug(f"[BackendServer] 补发 capabilities:ready → {client_addr}")
+            except Exception:
+                pass
+
             # 消息循环
             async for message in websocket:
                 logger.info(f"[BackendServer] 📥 收到前端消息: {message[:300]}")

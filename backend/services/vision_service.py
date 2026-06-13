@@ -48,8 +48,8 @@ def _skill_dir() -> Optional[Path]:
         if skills_dir.exists():
             return skills_dir
 
-    # 开发环境回退
-    skills_dir = Path(__file__).parent / ".claude" / "skills" / "vision" / "ui-tars-vision"
+    # 开发环境回退（vision_service.py 在 backend/services/ 下，需上溯两级）
+    skills_dir = Path(__file__).parent.parent / ".claude" / "skills" / "vision" / "ui-tars-vision"
     if skills_dir.exists():
         return skills_dir
 

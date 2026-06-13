@@ -55,7 +55,8 @@ def _get_cache_path() -> Path:
         cache_dir = Path(claude_config_dir) / "model_cache"
     else:
         # 开发环境回退
-        cache_dir = Path(__file__).parent / ".claude" / "model_cache"
+        # model_capabilities.py 在 backend/services/ 下，需上溯两级
+        cache_dir = Path(__file__).parent.parent / ".claude" / "model_cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
     return cache_dir / "capabilities.json"
 

@@ -123,7 +123,8 @@ class TaskAgentConfig:
         env_dir = os.getenv("CLAUDE_CONFIG_DIR")
         if env_dir:
             return env_dir
-        backend_claude = Path(__file__).parent / ".claude"
+        # config.py 在 backend/core/ 下，需上溯两级到 backend/.claude/
+        backend_claude = Path(__file__).parent.parent / ".claude"
         return str(backend_claude)
     
     def _load_from_env(self) -> None:

@@ -101,8 +101,8 @@ def _to_display_name(name: str) -> str:
 
 def _get_templates_dir() -> Path:
     """获取 skill-creator 模板目录"""
-    # 相对于 skill_creator_tools.py 的模板路径
-    here = Path(__file__).parent
+    # skill_creator_tools.py 在 backend/tools/ 下，需上溯两级到 backend/.claude/
+    here = Path(__file__).parent.parent
     return here / ".claude" / "skills" / "meta" / "skill-creator" / "templates"
 
 

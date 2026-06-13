@@ -42,10 +42,15 @@ _prefs_file: Optional[Path] = None
 
 
 def _get_prefs_path() -> Path:
-    """获取 preferences.md 路径"""
+    """获取 preferences.md 路径（优先使用 config，确保打包后正确）"""
     global _prefs_file
     if _prefs_file is None:
-        _prefs_file = Path(__file__).parent / ".claude" / "preferences.md"
+        try:
+            from backend.core.config import get_config
+            _prefs_file = get_config().preferences_file_path
+        except Exception:
+            # 开发环境回退（user_prefs.py 在 backend/tools/ 下，需上溯两级）
+            _prefs_file = Path(__file__).parent.parent / ".claude" / "preferences.md"
     return _prefs_file
 
 
