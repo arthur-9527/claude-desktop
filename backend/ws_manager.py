@@ -25,11 +25,8 @@ from .message_types import (
     TaskResultData,
 )
 from .image_cache import get_image_cache
-from .config import get_config, reload_config
+from .config import get_config
 from .skill_manager import init_skill_manager, get_skill_manager, get_skill_manager_safe
-
-# 导入 MessageType 用于消息路由
-from .message_types import MessageType
 
 
 class AgentWSManager:
@@ -102,7 +99,7 @@ class AgentWSManager:
     # ===== 消息广播 =====
     
     async def broadcast(self, message: str) -> None:
-        """广播消息到所有连接
+        """广播消息到所有连接（并发发送）
         
         Args:
             message: JSON 格式的消息字符串
@@ -111,18 +108,20 @@ class AgentWSManager:
             logger.debug("[AgentWSManager] 无连接，跳过广播")
             return
         
-        # 向所有连接发送消息
-        disconnected = set()
-        for ws in self._connections:
+        # 并发发送到所有连接
+        async def _send_one(ws) -> bool:
             try:
                 await ws.send(message)
-            except Exception as e:
-                logger.warning(f"[AgentWSManager] 发送失败: {e}")
-                disconnected.add(ws)
+                return True
+            except Exception:
+                return False
+        
+        results = await asyncio.gather(*[_send_one(ws) for ws in self._connections], return_exceptions=True)
         
         # 清理断开的连接
-        for ws in disconnected:
-            self._connections.discard(ws)
+        for ws, ok in zip(list(self._connections)[:len(results)], results):
+            if not ok:
+                self._connections.discard(ws)
     
     async def broadcast_log_entry(
         self,

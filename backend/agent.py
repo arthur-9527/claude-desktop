@@ -33,7 +33,6 @@ from loguru import logger
 
 from .models import (
     TaskResult,
-    TaskStatus,
     SessionStatus,
     generate_task_id,
 )
@@ -429,83 +428,6 @@ class TaskAgent:
         
         return task_id, future
     
-    async def submit_with_callback(
-        self,
-        prompt: str,
-        callback: Callable[[TaskResult], None],
-        session_id: Optional[str] = None,
-        continue_session: bool = False,
-        metadata: Optional[Dict[str, Any]] = None,
-    ) -> str:
-        """提交任务（回调接口）
-        
-        立即返回 task_id，结果通过 callback 返回。
-        
-        Args:
-            prompt: 用户输入
-            callback: 结果回调函数
-            session_id: 会话 ID
-            continue_session: 是否继续会话
-            metadata: 任务元数据
-        
-        Returns:
-            task_id: 任务 ID
-        """
-        task_id, future = await self.submit_async(
-            prompt=prompt,
-            session_id=session_id,
-            continue_session=continue_session,
-            metadata=metadata,
-        )
-        
-        async def wrapper():
-            try:
-                result = await future
-                if callback:
-                    if asyncio.iscoroutinefunction(callback):
-                        await callback(result)
-                    else:
-                        callback(result)
-            except Exception as e:
-                logger.error(f"[TaskAgent] 回调执行失败: {e}")
-        
-        asyncio.create_task(wrapper())
-        return task_id
-    
-    async def submit_and_wait(
-        self,
-        prompt: str,
-        session_id: Optional[str] = None,
-        continue_session: bool = False,
-        timeout: Optional[float] = None,
-    ) -> TaskResult:
-        """提交任务并等待结果（同步接口）
-        
-        Args:
-            prompt: 用户输入
-            session_id: 会话 ID
-            continue_session: 是否继续会话
-            timeout: 超时时间（默认使用配置）
-        
-        Returns:
-            TaskResult: 执行结果
-        """
-        timeout = timeout or self._config.timeout
-        task_id, future = await self.submit_async(
-            prompt=prompt,
-            session_id=session_id,
-            continue_session=continue_session,
-        )
-        
-        try:
-            result = await asyncio.wait_for(future, timeout=timeout)
-            return result
-        except asyncio.TimeoutError:
-            self._task_futures.pop(task_id, None)
-            return TaskResult.error_result(
-                task_id=task_id,
-                error=f"任务超时 ({timeout}s)",
-            )
 
     # ===== 任务中断（软中断，session 保持） =====
 
@@ -1172,71 +1094,18 @@ class TaskAgent:
             return None
     
     def _delete_from_db(self, sdk_sid: str) -> None:
-        """清理数据库中的 session 相关记录
-        
-        Args:
-            sdk_sid: SDK 的真实 UUID
-        """
-        logger.info(
-            f"[TaskAgent] 🗑️ _delete_from_db 开始 | "
-            f"sdk_sid={sdk_sid}"
-        )
+        """清理数据库中的 session 相关记录（使用 cascade_delete 事务）"""
+        logger.info(f"[TaskAgent] 🗑️ _delete_from_db 开始 | sdk_sid={sdk_sid}")
         try:
             store = get_session_store()
-            
-            # 先查询当前消息数
-            msg_count = store.get_message_count(sdk_sid)
+            stats = store.cascade_delete(sdk_sid)
             logger.info(
-                f"[TaskAgent] 🗑️ _delete_from_db | "
-                f"sdk_sid={sdk_sid} | "
-                f"当前DB中消息数={msg_count}"
-            )
-            
-            # 1. 软删除 sessions 表
-            logger.info(
-                f"[TaskAgent] 🗑️ _delete_from_db 步骤1: sessions软删除 | "
-                f"sdk_sid={sdk_sid}"
-            )
-            store.delete_session(sdk_sid)
-            
-            # 2. 硬删除 messages 表
-            logger.info(
-                f"[TaskAgent] 🗑️ _delete_from_db 步骤2: messages硬删除 | "
-                f"sdk_sid={sdk_sid}"
-            )
-            store.delete_messages(sdk_sid)
-            
-            # 3. 硬删除 context_memory 表
-            logger.info(
-                f"[TaskAgent] 🗑️ _delete_from_db 步骤3: context_memory硬删除 | "
-                f"sdk_sid={sdk_sid}"
-            )
-            store.delete_context_memory(sdk_sid)
-            
-            # 4. 硬删除 images 表
-            logger.info(
-                f"[TaskAgent] 🗑️ _delete_from_db 步骤4: images硬删除 | "
-                f"sdk_sid={sdk_sid}"
-            )
-            img_count = store.delete_images(sdk_sid)
-            logger.info(
-                f"[TaskAgent] 🗑️ _delete_from_db 已删除 {img_count} 张图片 | "
-                f"sdk_sid={sdk_sid}"
-            )
-            
-            # 验证删除结果
-            msg_count_after = store.get_message_count(sdk_sid)
-            logger.info(
-                f"[TaskAgent] ✅ _delete_from_db 完成 | "
-                f"sdk_sid={sdk_sid} | "
-                f"删除后消息数={msg_count_after} | "
-                f"验证={'通过' if msg_count_after == 0 else '⚠️ 仍有' + str(msg_count_after) + '条残留'}"
+                f"[TaskAgent] ✅ _delete_from_db 完成 | sdk_sid={sdk_sid} | "
+                f"sessions={stats['sessions']}, messages={stats['messages']}, "
+                f"images={stats['images']}, memory={stats['memory']}"
             )
         except Exception as e:
-            logger.error(
-                f"[TaskAgent] ❌ _delete_from_db 失败 | "
-                f"sdk_sid={sdk_sid} | error={e}"
-            )
+            logger.error(f"[TaskAgent] ❌ _delete_from_db 失败 | sdk_sid={sdk_sid} | error={e}")
     
     async def create_new_session(
         self,

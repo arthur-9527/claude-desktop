@@ -696,6 +696,66 @@ class SessionStore:
 
     # ===== 同步 =====
 
+    def cascade_delete(self, session_id: str) -> dict:
+        """级联删除会话的所有数据库记录
+
+        在事务中一次性完成 sessions 软删除 + messages/images/context_memory 硬删除。
+
+        Args:
+            session_id: 会话 ID
+
+        Returns:
+            删除统计字典
+        """
+        stats = {"sessions": False, "messages": False, "images": 0, "memory": False}
+
+        try:
+            self._db.conn.execute("BEGIN IMMEDIATE")
+            
+            # 1. 软删除 sessions 表
+            self._db.conn.execute(
+                "UPDATE sessions SET is_active = 0 WHERE session_id = ?",
+                (session_id,),
+            )
+            stats["sessions"] = True
+
+            # 2. 硬删除 messages 表
+            self._db.conn.execute(
+                "DELETE FROM messages WHERE session_id = ?",
+                (session_id,),
+            )
+            stats["messages"] = True
+
+            # 3. 硬删除 images 表
+            count_row = self._db.conn.execute(
+                "SELECT COUNT(*) as cnt FROM images WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+            stats["images"] = count_row["cnt"] if count_row else 0
+            self._db.conn.execute(
+                "DELETE FROM images WHERE session_id = ?",
+                (session_id,),
+            )
+
+            # 4. 硬删除 context_memory 表
+            self._db.conn.execute(
+                "DELETE FROM context_memory WHERE session_id = ?",
+                (session_id,),
+            )
+            stats["memory"] = True
+
+            self._db.conn.commit()
+            logger.info(
+                f"[SessionStore] ✅ cascade_delete 完成 | "
+                f"session_id={session_id[:8] if session_id else '?'}... | "
+                f"images={stats['images']}"
+            )
+        except Exception as e:
+            self._db.conn.rollback()
+            logger.error(f"[SessionStore] ❌ cascade_delete 失败 | session_id={session_id} | error={e}")
+        
+        return stats
+
     def sync_session_from_sdk(
         self,
         session_id: str,

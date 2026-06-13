@@ -19,61 +19,6 @@ class SessionStatus(Enum):
     WAITING_APPROVAL = "waiting_approval"  # 等待审批
 
 
-class TaskStatus(Enum):
-    """任务状态枚举"""
-    PENDING = "pending"             # 等待执行
-    RUNNING = "running"             # 执行中
-    COMPLETED = "completed"         # 已完成
-    FAILED = "failed"               # 失败
-    CANCELLED = "cancelled"         # 已取消
-    TIMEOUT = "timeout"             # 超时
-
-
-@dataclass
-class SessionState:
-    """会话状态
-    
-    管理单个会话的完整状态信息，包括：
-    - 会话标识
-    - 当前状态
-    - 消息历史（用于连续对话）
-    - 当前任务
-    """
-    session_id: str
-    status: SessionStatus = SessionStatus.IDLE
-    created_at: float = field(default_factory=time.time)
-    last_active: float = field(default_factory=time.time)
-    
-    # 当前执行的 task_id
-    current_task_id: Optional[str] = None
-    
-    # SDK 会话对象（如果 SDK 支持持久化会话）
-    sdk_session: Optional[Any] = None
-    
-    # 消息历史（用于连续对话上下文）
-    message_history: List[Dict[str, Any]] = field(default_factory=list)
-    
-    # 会话元数据
-    metadata: Dict[str, Any] = field(default_factory=dict)
-    
-    def touch(self) -> None:
-        """更新最后活跃时间"""
-        self.last_active = time.time()
-    
-    def add_message(self, role: str, content: str) -> None:
-        """添加消息到历史"""
-        self.message_history.append({
-            "role": role,
-            "content": content,
-            "timestamp": time.time(),
-        })
-        self.touch()
-    
-    def clear_history(self) -> None:
-        """清空消息历史"""
-        self.message_history.clear()
-
-
 @dataclass
 class TaskResult:
     """任务执行结果"""
@@ -164,35 +109,8 @@ class TaskResult:
         }
 
 
-@dataclass
-class ToolCallRequest:
-    """工具调用审批请求"""
-    tool_name: str
-    tool_input: Dict[str, Any]
-    tool_id: str
-    task_id: str
-    
-    # 审批结果
-    approved: Optional[bool] = None
-    reason: Optional[str] = None
-
-
-@dataclass
-class AgentMessage:
-    """Agent 消息（用于钩子回调）"""
-    message_type: str  # "text", "thinking", "tool_use", "tool_result", "result"
-    content: Any
-    
-    # 附加信息
-    task_id: Optional[str] = None
-    timestamp: float = field(default_factory=time.time)
 
 
 def generate_task_id() -> str:
     """生成任务 ID"""
     return str(uuid.uuid4())
-
-
-def generate_session_id(prefix: str = "session") -> str:
-    """生成会话 ID"""
-    return f"{prefix}_{uuid.uuid4().hex[:8]}"
