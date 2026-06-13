@@ -319,23 +319,51 @@
       display: none;
     }
 
-    .status-line {
+    .status-list {
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* 主状态栏（最新一条）- 底部，带 spinner */
+    .status-line.main {
       display: flex;
       align-items: center;
       padding: 6px 10px;
       border-radius: 8px;
-      animation: statusFadeIn 0.2s ease;
+      animation: statusSlideIn 0.2s ease;
     }
 
-    @keyframes statusFadeIn {
+    .status-line.main .status-text {
+      font-size: 12px;
+      color: #A89EE8;
+      font-weight: 500;
+    }
+
+    /* 历史状态栏（上方的）- 更淡，无 spinner */
+    .status-line:not(.main) {
+      display: flex;
+      align-items: center;
+      padding: 3px 10px;
+      border-radius: 8px;
+      animation: statusSlideIn 0.2s ease;
+    }
+
+    .status-line:not(.main) .status-text {
+      font-size: 11px;
+      color: #4A4A5A;
+      font-weight: 400;
+    }
+
+    @keyframes statusSlideIn {
       from { opacity: 0; transform: translateY(-4px); }
       to { opacity: 1; transform: translateY(0); }
     }
 
     .status-text {
-      font-size: 12px;
-      color: #6B6B80;
-      font-weight: 400;
+      flex: 1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     .status-spinner {

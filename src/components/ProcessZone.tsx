@@ -3,16 +3,28 @@ import { useApp } from '../App';
 import { wsClient } from '../ws-client';
 
 export function ProcessZone() {
-  const { processText, approvalData, clearApproval } = useApp();
+  const { statusHistory, approvalData, clearApproval } = useApp();
 
-  if (!processText && !approvalData) return null;
+  const hasContent = statusHistory.length > 0 || approvalData;
+
+  if (!hasContent) return null;
 
   return (
     <div className="process-zone">
-      {processText && (
-        <div className="status-line">
-          <span className="status-text">{processText}</span>
-          <span className="status-spinner" />
+      {statusHistory.length > 0 && (
+        <div className="status-list">
+          {statusHistory.map((text, idx) => {
+            const isMain = idx === statusHistory.length - 1;
+            return (
+              <div
+                key={`${idx}-${text.slice(0, 8)}`}
+                className={`status-line${isMain ? ' main' : ''}`}
+              >
+                <span className="status-text">{text}</span>
+                {isMain && <span className="status-spinner" />}
+              </div>
+            );
+          })}
         </div>
       )}
 

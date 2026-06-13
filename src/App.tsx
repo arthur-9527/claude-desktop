@@ -48,7 +48,7 @@ type WsStatus = 'connecting' | 'connected' | 'error';
 interface AppContextType {
   wsStatus: WsStatus;
   messages: Message[];
-  processText: string;
+  statusHistory: string[];
   approvalData: ApprovalData | null;
   clearApproval: () => void;
   currentSessionId: string | null;
@@ -146,7 +146,7 @@ interface LogEntryData {
 export function App() {
   const [wsStatus, setWsStatus] = useState<WsStatus>('error');
   const [messages, setMessages] = useState<Message[]>([]);
-  const [processText, setProcessText] = useState('');
+  const [statusHistory, setStatusHistory] = useState<string[]>([]);
   const [approvalData, setApprovalData] = useState<ApprovalData | null>(null);
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
   const [currentModel, setCurrentModel] = useState('');
@@ -190,12 +190,29 @@ export function App() {
     return () => document.removeEventListener('click', handler, true);
   }, []);
 
+  // 历史状态栏自动消失：除最后一条（主状态栏）外，5 秒后清除
+  useEffect(() => {
+    if (statusHistory.length <= 1) return;
+    const timer = setTimeout(() => {
+      setStatusHistory(prev => prev.length <= 1 ? prev : [prev[prev.length - 1]]);
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [statusHistory]);
+
   // Register WS message handlers (with cleanup for StrictMode double-mount)
   useEffect(() => {
     const handlers: Array<[string, (data: Record<string, unknown>) => void]> = [
       ['log:entry', (data) => {
-        // 直接使用后端预格式化的 message（含 emoji）
-        setProcessText((data.message as string) || '');
+        const msg = (data.message as string) || '';
+        if (!msg) return;
+        // 跳过非任务状态消息
+        if (msg.includes('历史消息加载完成') || msg.includes('📋')) return;
+        setStatusHistory(prev => {
+          const next = [...prev, msg];
+          // 最多保留 5 条
+          if (next.length > 5) next.splice(0, next.length - 5);
+          return next;
+        });
       }],
       ['approval:request', (data) => {
         const metadata = (data.metadata as Record<string, unknown>) || {};
@@ -205,15 +222,15 @@ export function App() {
           content: (data.content as string) || '',
           toolName: (metadata.tool_name as string) || '',
         });
-        setProcessText('');
+        setStatusHistory([]);
       }],
       ['approval:cancel', () => {
         setApprovalData(null);
-        setProcessText('▶️ 继续执行...');
+        setStatusHistory(['▶️ 继续执行...']);
       }],
       ['task:result', (data) => {
         if (data.session_id) setCurrentSessionId(data.session_id as string);
-        setProcessText('');
+        setStatusHistory([]);
         setApprovalData(null);
         setIsExecuting(false);
         // 如果是取消结果，不添加消息
@@ -280,11 +297,11 @@ export function App() {
           }
         });
         setMessages(newMsgs);
-        setProcessText('📋 历史消息加载完成');
+        setStatusHistory([]);
       }],
       ['session:delete', () => { wsClient.send('session:list', { limit: 50 }); }],
       ['system:error', (data) => {
-        setProcessText('');
+        setStatusHistory([]);
         setApprovalData(null);
         setIsExecuting(false);
         const error = (data.error as string) || '系统错误';
@@ -366,7 +383,7 @@ export function App() {
       id: nextId(), role: 'user', text, files: fileNames, images: imageInfos,
     }]);
 
-    setProcessText('🚀 正在启动...');
+    setStatusHistory(['🚀 正在启动...']);
 
     const taskData: Record<string, unknown> = {
       prompt: text,
@@ -387,7 +404,7 @@ export function App() {
     }
 
     const sent = wsClient.send('task:submit', taskData);
-    if (!sent) setProcessText('⚠️ 未连接到后端，请检查后端是否运行');
+    if (!sent) setStatusHistory(['⚠️ 未连接到后端，请检查后端是否运行']);
   }, [currentSessionId, currentModel]);
 
   const handleQuickCommand = useCallback((cmd: string) => {
@@ -411,7 +428,7 @@ export function App() {
   const newSession = useCallback(() => {
     setCurrentSessionId(null);
     setMessages([]);
-    setProcessText('');
+    setStatusHistory([]);
     setApprovalData(null);
     setIsExecuting(false);
   }, []);
@@ -422,11 +439,11 @@ export function App() {
 
   const interruptTask = useCallback(() => {
     wsClient.send('task:cancel', { session_id: currentSessionId });
-    setProcessText('⏹️ 正在中断...');
+    setStatusHistory(['⏹️ 正在中断...']);
   }, [currentSessionId]);
 
   const ctx: AppContextType = {
-    wsStatus, messages, processText, approvalData, clearApproval,
+    wsStatus, messages, statusHistory, approvalData, clearApproval,
     currentSessionId, currentModel, availableModels,
     modelDropdownOpen, toggleModelDropdown, closeModelDropdown, selectModel,
     sendMessage, handleQuickCommand, newSession,
