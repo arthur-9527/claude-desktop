@@ -4,14 +4,13 @@ Task Agent - Claude Agent SDK 独立封装
 提供异步任务执行、会话管理、钩子系统。
 
 使用方式：
-    from task_agent import TaskAgent, ConsoleHook, CLIApprovalHook
+    from task_agent import TaskAgent, LoggingHook
     
     agent = TaskAgent()
     await agent.start()
     
     # 添加钩子
-    agent.add_hook(ConsoleHook())
-    agent.add_hook(CLIApprovalHook())
+    agent.add_hook(LoggingHook())
     
     # 提交任务
     task_id, future = await agent.submit_async(
@@ -59,8 +58,6 @@ from .config import (
 from .hooks import (
     AgentHook,
     LoggingHook,
-    ConsoleHook,
-    CLIApprovalHook,
     CallbackHook,
     HookManager,
 )
@@ -88,8 +85,6 @@ __all__ = [
     # Hooks
     "AgentHook",
     "LoggingHook",
-    "ConsoleHook",
-    "CLIApprovalHook",
     "CallbackHook",
     "HookManager",
 ]

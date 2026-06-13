@@ -12,7 +12,6 @@ Task Agent 钩子系统
     
     # 添加钩子
     agent.add_hook(LoggingHook())
-    agent.add_hook(CLIApprovalHook())
     
     # 或自定义钩子
     class MyHook(AgentHook):
@@ -25,13 +24,12 @@ Task Agent 钩子系统
 
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional, Callable
-from dataclasses import dataclass
 import asyncio
 import json
 
 from loguru import logger
 
-from .models import TaskResult, ToolCallRequest
+from .models import TaskResult
 
 
 class AgentHook(ABC):
@@ -212,161 +210,6 @@ class LoggingHook(AgentHook):
     
     async def on_error(self, task_id: str, error: str) -> None:
         logger.error(f"[TaskAgent] Error: {task_id[:8]}... - {error}")
-
-
-class ConsoleHook(AgentHook):
-    """控制台输出钩子
-    
-    将执行过程打印到控制台（用于 CLI 测试）。
-    """
-    
-    def __init__(
-        self,
-        show_thinking: bool = True,
-        show_tools: bool = True,
-        indent: str = "  ",
-    ):
-        """初始化
-        
-        Args:
-            show_thinking: 是否显示思考过程
-            show_tools: 是否显示工具调用
-            indent: 缩进字符串
-        """
-        self.show_thinking = show_thinking
-        self.show_tools = show_tools
-        self.indent = indent
-    
-    async def on_task_start(self, task_id: str, prompt: str) -> None:
-        print(f"\n{'=' * 50}")
-        print(f"[任务开始] {task_id[:8]}...")
-        print(f"[用户输入] {prompt}")
-        print("-" * 50)
-    
-    async def on_task_complete(self, task_id: str, result: TaskResult) -> None:
-        print("-" * 50)
-        if result.success:
-            print(f"[任务完成] turns={result.num_turns}, duration={result.duration_ms:.0f}ms")
-        else:
-            print(f"[任务失败] {result.error}")
-        print(f"{'=' * 50}\n")
-    
-    async def on_thinking(self, thinking: str) -> None:
-        if self.show_thinking:
-            print(f"{self.indent}[思考] {thinking[:100]}...")
-    
-    async def on_text(self, text: str) -> None:
-        print(f"{self.indent}[输出] {text}")
-    
-    async def on_tool_use(
-        self,
-        tool_name: str,
-        tool_input: Dict[str, Any],
-        tool_id: str,
-    ) -> bool:
-        if self.show_tools:
-            input_str = json.dumps(tool_input, ensure_ascii=False)[:100]
-            print(f"{self.indent}[工具] {tool_name}({input_str})")
-        return True  # 自动批准
-    
-    async def on_tool_result(
-        self,
-        tool_name: str,
-        tool_result: Any,
-        tool_id: str,
-    ) -> None:
-        if self.show_tools:
-            result_str = str(tool_result)[:100]
-            print(f"{self.indent}[结果] {result_str}")
-    
-    async def on_error(self, task_id: str, error: str) -> None:
-        print(f"{self.indent}[错误] {error}")
-
-
-class CLIApprovalHook(AgentHook):
-    """CLI 交互审批钩子
-    
-    在命令行中请求用户审批工具调用。
-    """
-    
-    def __init__(
-        self,
-        input_fn: Callable[[str], str] = input,
-        auto_approve: bool = False,
-        show_input: bool = True,
-    ):
-        """初始化
-        
-        Args:
-            input_fn: 输入函数（默认为 input）
-            auto_approve: 是否自动批准（用于测试）
-            show_input: 是否显示工具参数
-        """
-        self._input = input_fn
-        self._auto_approve = auto_approve
-        self._show_input = show_input
-        self._approve_all = False  # 全部批准模式
-    
-    async def on_task_start(self, task_id: str, prompt: str) -> None:
-        pass
-    
-    async def on_task_complete(self, task_id: str, result: TaskResult) -> None:
-        pass
-    
-    async def on_thinking(self, thinking: str) -> None:
-        pass
-    
-    async def on_text(self, text: str) -> None:
-        pass
-    
-    async def on_tool_use(
-        self,
-        tool_name: str,
-        tool_input: Dict[str, Any],
-        tool_id: str,
-    ) -> bool:
-        # 自动批准模式
-        if self._auto_approve or self._approve_all:
-            return True
-        
-        # 打印工具调用信息
-        print(f"\n{'!' * 50}")
-        print(f"[审批请求] 工具: {tool_name}")
-        if self._show_input:
-            input_str = json.dumps(tool_input, ensure_ascii=False, indent=2)
-            print(f"[参数]\n{input_str}")
-        print(f"{'!' * 50}")
-        
-        # 请求用户输入
-        while True:
-            try:
-                response = self._input("是否批准? (y/n/a/q): ").strip().lower()
-            except (EOFError, KeyboardInterrupt):
-                return False
-            
-            if response in ('y', 'yes'):
-                return True
-            elif response in ('n', 'no'):
-                return False
-            elif response in ('a', 'all'):
-                self._approve_all = True
-                return True
-            elif response in ('q', 'quit'):
-                print("[中止任务]")
-                return False
-            else:
-                print("请输入 y(是) / n(否) / a(全部批准) / q(中止)")
-    
-    async def on_tool_result(
-        self,
-        tool_name: str,
-        tool_result: Any,
-        tool_id: str,
-    ) -> None:
-        pass
-    
-    async def on_error(self, task_id: str, error: str) -> None:
-        pass
 
 
 class CallbackHook(AgentHook):

@@ -138,9 +138,8 @@ class BackendApp:
             config = get_config()
             await self._agent.start()
 
-            # 添加 WebSocket 钩子（从 config 读取 autoApproveTools）
+            # 添加 WebSocket 钩子（复用上面的 config）
             ws_manager = get_ws_manager()
-            config = get_config()
             self._ws_hook = WebSocketHook(
                 ws_manager=ws_manager,
                 auto_approve_tools=getattr(config, 'auto_approve_tools', self._auto_approve_tools),
@@ -466,13 +465,8 @@ class BackendApp:
 
         try:
             session_id = data.get("session_id", "")
-            logger.info(
-                f"[BackendApp] 📬 收到消息查询请求 | "
-                f"session_id={session_id} | "
-                f"directory={data.get('directory', 'N/A')}"
-            )
             if not session_id:
-                logger.warning("[BackendApp] ⚠️ session:messages 缺少 session_id")
+                logger.warning("[BackendApp] session:messages 缺少 session_id")
                 await ws_manager.broadcast_system_error(error="缺少 session_id")
                 return
 
@@ -480,12 +474,8 @@ class BackendApp:
             store = get_session_store()
             msgs = store.get_messages(session_id)
 
-            # 如果数据库中有数据，直接返回
             if msgs:
-                logger.info(
-                    f"[BackendApp] ✅ session:messages 从DB读取成功 | "
-                    f"session_id={session_id} | count={len(msgs)}"
-                )
+                logger.info(f"[BackendApp] session:messages 从DB读取成功, count={len(msgs)}")
                 from .message_types import WSMessage, MessageType
                 msg = WSMessage(
                     type=MessageType.SESSION_MESSAGES,
@@ -495,10 +485,6 @@ class BackendApp:
                 return
 
             # 数据库中没有，尝试从 SDK 读取并同步到 DB
-            logger.info(
-                f"[BackendApp] 🔄 session:messages DB为空，尝试SDK回退 | "
-                f"session_id={session_id}"
-            )
             if self._agent:
                 directory = data.get("directory")
                 sdk_messages = await self._agent.get_session_messages(
@@ -506,11 +492,6 @@ class BackendApp:
                     directory=directory,
                 )
                 if sdk_messages:
-                    logger.info(
-                        f"[BackendApp] 📥 session:messages SDK返回消息 | "
-                        f"session_id={session_id} | count={len(sdk_messages)}"
-                    )
-                    # 转换 SDK 格式为 store 格式并同步
                     store_msgs = []
                     for m in sdk_messages:
                         msg_type = m.get("type", "user")
@@ -530,10 +511,7 @@ class BackendApp:
                             "raw_message": json.dumps(m.get("message"), ensure_ascii=False) if isinstance(m.get("message"), dict) else None,
                         })
                     synced = store.save_messages_batch(session_id, store_msgs)
-                    logger.info(
-                        f"[BackendApp] 💾 session:messages SDK回退同步完成 | "
-                        f"session_id={session_id} | synced={synced}/{len(store_msgs)}"
-                    )
+                    logger.info(f"[BackendApp] SDK回退同步完成: synced={synced}/{len(store_msgs)}")
 
                 from .message_types import WSMessage, MessageType
                 msg = WSMessage(
@@ -541,17 +519,9 @@ class BackendApp:
                     data={"session_id": session_id, "messages": sdk_messages},
                 ).to_json()
                 await ws_manager.broadcast(msg)
-                logger.info(
-                    f"[BackendApp] ✅ session:messages SDK回退返回 | "
-                    f"session_id={session_id} | count={len(sdk_messages) if sdk_messages else 0}"
-                )
                 return
 
             # 没有任何数据
-            logger.warning(
-                f"[BackendApp] ⚠️ session:messages 无数据 | "
-                f"session_id={session_id} | DB和SDK均无消息"
-            )
             from .message_types import WSMessage, MessageType
             msg = WSMessage(
                 type=MessageType.SESSION_MESSAGES,
@@ -560,38 +530,23 @@ class BackendApp:
             await ws_manager.broadcast(msg)
 
         except Exception as e:
-            logger.exception(
-                f"[BackendApp] ❌ session:messages 失败 | "
-                f"session_id={data.get('session_id', 'N/A')} | error={e}"
-            )
+            logger.exception(f"[BackendApp] session:messages 失败: {e}")
             await ws_manager.broadcast_system_error(error=f"获取会话消息失败: {e}")
 
     async def _handle_session_delete(self, data: dict) -> None:
         """删除会话"""
         ws_manager = get_ws_manager()
         if not self._agent:
-            logger.warning("[BackendApp] ⚠️ session:delete Agent未启动")
             await ws_manager.broadcast_system_error(error="Agent 未启动")
             return
 
         try:
             session_id = data.get("session_id", "")
-            logger.info(
-                f"[BackendApp] 🗑️ 收到删除请求 | "
-                f"session_id={session_id} | "
-                f"data_keys={list(data.keys())}"
-            )
             if not session_id:
-                logger.warning("[BackendApp] ⚠️ session:delete 缺少 session_id")
                 await ws_manager.broadcast_system_error(error="缺少 session_id")
                 return
 
             success = await self._agent.delete_session(session_id)
-            logger.info(
-                f"[BackendApp] ✅ session:delete 完成 | "
-                f"session_id={session_id} | success={success}"
-            )
-
             from .message_types import WSMessage, MessageType
             msg = WSMessage(
                 type=MessageType.SESSION_DELETE,
@@ -600,10 +555,7 @@ class BackendApp:
             await ws_manager.broadcast(msg)
 
         except Exception as e:
-            logger.exception(
-                f"[BackendApp] ❌ session:delete 失败 | "
-                f"session_id={data.get('session_id', 'N/A')} | error={e}"
-            )
+            logger.exception(f"[BackendApp] session:delete 失败: {e}")
             await ws_manager.broadcast_system_error(error=f"删除会话失败: {e}")
 
     async def _handle_session_fork(self, data: dict) -> None:
@@ -679,14 +631,7 @@ class BackendApp:
             await ws_manager.broadcast_system_error(error=f"标记会话失败: {e}")
 
     async def _handle_session_new(self, data: dict) -> None:
-        """创建新对话
-        
-        流程：
-        1. 调用 agent.create_new_session() 发送 /new 给 SDK
-        2. 获取 SDK 返回的 session_id
-        3. 清理 summary="/clear" 的空会话
-        4. 返回 session:created 给前端
-        """
+        """创建新对话"""
         ws_manager = get_ws_manager()
         if not self._agent:
             await ws_manager.broadcast_system_error(error="Agent 未启动")
@@ -694,21 +639,11 @@ class BackendApp:
 
         try:
             model_override = data.get("model")
-            
-            logger.info(
-                f"[BackendApp] 🆕 收到新对话请求"
-                + (f", model={model_override}" if model_override else "")
-            )
-            
             new_session_id = await self._agent.create_new_session(
                 model_override=model_override,
             )
             
             if new_session_id:
-                logger.info(
-                    f"[BackendApp] ✅ 新对话已创建: session_id={new_session_id}"
-                )
-                
                 from .message_types import WSMessage, MessageType
                 msg = WSMessage(
                     type=MessageType.SESSION_CREATED,
@@ -719,77 +654,48 @@ class BackendApp:
                 ).to_json()
                 await ws_manager.broadcast(msg)
             else:
-                logger.error("[BackendApp] ❌ 创建新对话失败")
                 await ws_manager.broadcast_system_error(error="创建新对话失败：未获取到 session_id")
                 
         except Exception as e:
-            logger.exception(f"[BackendApp] ❌ session:new 失败: {e}")
+            logger.exception(f"[BackendApp] session:new 失败: {e}")
             await ws_manager.broadcast_system_error(error=f"创建新对话失败: {e}")
 
     # ===== 桌面控制响应处理器 =====
 
     async def _handle_desktop_response(self, data: dict) -> None:
-        """处理前端返回的桌面控制响应
-        
-        前端通过 WS 发回 desktop:response，包含 requestId 和结果。
-        需要路由给 DesktopClient.handle_response() 来解锁等待的 Future。
-        """
+        """处理前端返回的桌面控制响应"""
         request_id = data.get("requestId", "")
         if not request_id:
-            logger.warning("[BackendApp] desktop:response 缺少 requestId")
             return
-
-        success = data.get("success", False)
-        logger.info(
-            f"[BackendApp] 🖥️ 收到桌面控制响应: requestId={request_id}, "
-            f"success={success}, data_keys={list(data.keys())}"
-        )
 
         try:
             from .desktop_client import get_desktop_client
             client = get_desktop_client()
             client.handle_response(request_id, data)
-            logger.info(f"[BackendApp] 🖥️ desktop:response 已路由到 DesktopClient: requestId={request_id}")
         except Exception as e:
-            logger.exception(f"[BackendApp] 🖥️ desktop:response 路由失败: {e}")
+            logger.exception(f"[BackendApp] desktop:response 路由失败: {e}")
 
     # ===== 模型列表处理器 =====
 
     @staticmethod
     def _fetch_model_ids(base_url: str, auth_token: str) -> list:
-        """从 API 获取所有可用模型 ID 列表
-        
-        Args:
-            base_url: API 基础 URL
-            auth_token: 认证 token
-        
-        Returns:
-            模型 ID 列表
-        """
+        """从 API 获取所有可用模型 ID 列表"""
         import urllib.request
         url = f"{base_url.rstrip('/')}/v1/models"
         req = urllib.request.Request(url)
         req.add_header("Authorization", f"Bearer {auth_token}")
-        logger.info(f"[BackendApp] 请求模型列表: {url}")
         with urllib.request.urlopen(req, timeout=10) as resp:
             body = json.loads(resp.read().decode())
             raw_models = body.get("data", [])
             return [m["id"] for m in raw_models if isinstance(m, dict) and m.get("id")]
 
     def _build_model_list_response(self, models: list, current_model: str) -> str:
-        """构建模型列表响应消息
-        
-        过滤只保留连通的模型。
-        """
+        """构建模型列表响应消息"""
         try:
             from .model_capabilities import ModelCapabilities
             connected = ModelCapabilities.get_connected_models()
             if connected:
                 models = [m for m in models if m in connected]
-                logger.info(
-                    f"[BackendApp] 过滤后模型列表: {len(models)} 个 "
-                    f"（{len(connected)} 个可连通）"
-                )
         except Exception:
             pass
 
@@ -837,7 +743,7 @@ class BackendApp:
             try:
                 loop.add_signal_handler(sig, signal_handler)
             except NotImplementedError:
-                pass  # Windows 不支持
+                pass
 
         logger.info("[BackendApp] 运行中（按 Ctrl+C 停止）...")
         await stop_event.wait()
@@ -845,33 +751,23 @@ class BackendApp:
 
 
 def _setup_windows_event_loop_fix():
-    """抑制 Windows ProactorEventLoop 的良性 ConnectionResetError
-
-    当 HTTP 客户端（如 Electron 的 /health 轮询）关闭连接时，
-    Windows 的 ProactorEventLoop 会将 TCP RST 报告为 ConnectionResetError。
-    这是正常行为，不需要在日志中看到。
-    """
+    """抑制 Windows ProactorEventLoop 的良性 ConnectionResetError"""
     if sys.platform != "win32":
         return
 
     def _custom_exception_handler(loop, context):
         exception = context.get("exception")
         if isinstance(exception, ConnectionResetError):
-            # Windows TCP RST 是良性行为，静默抑制
             return
-        # 其他异常用默认处理器
         loop.default_exception_handler(context)
 
-    # 抑制 asyncio 自身的 "socket.send() raised exception" 日志
     logging.getLogger("asyncio").setLevel(logging.WARNING)
-
     loop = asyncio.get_event_loop()
     loop.set_exception_handler(_custom_exception_handler)
 
 
 async def main():
     """主函数"""
-    # 🔧 最先初始化日志系统（在加载 config 之前）
     setup_backend_logging()
     
     from .config import get_config
@@ -879,13 +775,11 @@ async def main():
     port = int(os.getenv("BACKEND_PORT", "8765"))
     host = os.getenv("BACKEND_HOST", "127.0.0.1")
 
-    # 从 config 对象读取 auto_approve_tools（优先级：环境变量 > settings.json > 默认值）
     config = get_config()
     auto_approve = config.auto_approve_tools
 
     _setup_windows_event_loop_fix()
 
-    # 初始化数据库
     init_db()
 
     app = BackendApp(port=port, host=host, auto_approve_tools=auto_approve)
@@ -894,7 +788,6 @@ async def main():
     try:
         await app.run_forever()
     finally:
-        # 清理 vision 服务
         try:
             from . import vision_service
             vision_service.cleanup()
