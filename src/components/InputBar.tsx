@@ -1,19 +1,19 @@
 import React, { useState, useRef, useCallback } from 'react';
 import { IconArrowUp, IconPhoto, IconPlayerStop } from '@tabler/icons-react';
-import { useApp } from '../App';
+import { useApp } from '../context/AppContext';
 import { generateImageId, compressImage, generateThumbnail } from '../utils/image';
 import type { ImageAttachment } from '../types';
 
 export function InputBar() {
   const {
     sendMessage, currentModel, availableModels,
-    modelDropdownOpen, toggleModelDropdown, closeModelDropdown, selectModel,
-    isExecuting, interruptTask,
+    selectModel, isExecuting, interruptTask,
   } = useApp();
 
   const [text, setText] = useState('');
   const [uploadedImages, setUploadedImages] = useState<ImageAttachment[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [modelDropdownOpen, setModelDropdownOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -74,6 +74,11 @@ export function InputBar() {
     setUploadedImages(prev => prev.filter((_, i) => i !== index));
   }, []);
 
+  const handleSelectModel = useCallback((model: string) => {
+    selectModel(model);
+    setModelDropdownOpen(false);
+  }, [selectModel]);
+
   return (
     <div className="input-area">
       {/* Upload previews */}
@@ -118,9 +123,9 @@ export function InputBar() {
         </div>
       </div>
 
-      {/* Model selector */}
+      {/* Model selector — 纯局部 UI 状态 */}
       <div className="model-selector">
-        <span className="model-current" onClick={toggleModelDropdown}>
+        <span className="model-current" onClick={() => setModelDropdownOpen(prev => !prev)}>
           {currentModel || '加载中...'}
         </span>
         <div className={`model-dropdown ${modelDropdownOpen ? 'open' : ''}`}>
@@ -128,7 +133,7 @@ export function InputBar() {
             <div
               key={m}
               className={`model-option ${m === currentModel ? 'active' : ''}`}
-              onClick={() => selectModel(m)}
+              onClick={() => handleSelectModel(m)}
             >
               {m}
             </div>

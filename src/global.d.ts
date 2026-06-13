@@ -5,6 +5,8 @@
  */
 
 interface ElectronAPI {
+  /** 切换窗口显示/隐藏 */
+  toggleWindow?: () => void;
   /** 打开外部链接（系统默认浏览器） */
   openExternal?: (url: string) => void;
   /** 打开 HTML 弹窗 */

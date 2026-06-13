@@ -1,5 +1,5 @@
 import React from 'react';
-import { useApp } from '../App';
+import { useApp } from '../context/AppContext';
 import { wsClient } from '../ws-client';
 
 export function ProcessZone() {

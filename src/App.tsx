@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef, createContext, useContext } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { wsClient } from './ws-client';
 import { marked } from 'marked';
 import { TitleBar } from './components/TitleBar';
@@ -9,14 +9,11 @@ import { SettingsPanel } from './components/SettingsPanel';
 import { HistoryPanel } from './components/HistoryPanel';
 import { useWebSocketHandlers } from './hooks/useWebSocketHandlers';
 import { useDesktopControl } from './hooks/useDesktopControl';
+import { AppContext } from './context/AppContext';
 import type { ImageAttachment, ApprovalData, WsStatus, AppContextType, Message } from './types';
 
 // Marked setup
 marked.setOptions({ breaks: true, gfm: true });
-
-// ===== Context =====
-const AppContext = createContext<AppContextType>(null!);
-export const useApp = () => useContext(AppContext);
 
 // ===== App Component =====
 export function App() {
@@ -27,7 +24,6 @@ export function App() {
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
   const [currentModel, setCurrentModel] = useState('');
   const [availableModels, setAvailableModels] = useState<string[]>([]);
-  const [modelDropdownOpen, setModelDropdownOpen] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [isExecuting, setIsExecuting] = useState(false);
@@ -75,15 +71,9 @@ export function App() {
 
   // Register WS message handlers
   useWebSocketHandlers(
-    setWsStatus,
-    setMessages,
-    setStatusHistory,
-    setApprovalData,
-    setCurrentSessionId,
-    setIsExecuting,
-    setCapabilitiesReady,
-    setAvailableModels,
-    setCurrentModel,
+    setWsStatus, setMessages, setStatusHistory, setApprovalData,
+    setCurrentSessionId, setIsExecuting, setCapabilitiesReady,
+    setAvailableModels, setCurrentModel,
   );
 
   // Register desktop control handlers
@@ -92,16 +82,12 @@ export function App() {
   // Send message
   const sendMessage = useCallback(async (text: string, uploadedImages: ImageAttachment[], uploadedFiles: File[]) => {
     if (!text && uploadedImages.length === 0 && uploadedFiles.length === 0) return;
-
     setIsExecuting(true);
 
     const fileNames = uploadedFiles.map(f => f.name);
     const imageInfos = uploadedImages.map(img => ({
-      imageId: img.imageId,
-      thumbnail: img.thumbnail,
-      width: img.width,
-      height: img.height,
-      format: img.format,
+      imageId: img.imageId, thumbnail: img.thumbnail,
+      width: img.width, height: img.height, format: img.format,
     }));
 
     setMessages(prev => [...prev, {
@@ -119,12 +105,8 @@ export function App() {
 
     if (uploadedImages.length > 0) {
       taskData.images = uploadedImages.map(img => ({
-        image_id: img.imageId,
-        base64_data: img.base64,
-        thumbnail: img.thumbnail,
-        width: img.width,
-        height: img.height,
-        format: img.format,
+        image_id: img.imageId, base64_data: img.base64,
+        thumbnail: img.thumbnail, width: img.width, height: img.height, format: img.format,
       }));
     }
 
@@ -132,12 +114,9 @@ export function App() {
     if (!sent) setStatusHistory(['⚠️ 未连接到后端，请检查后端是否运行']);
   }, [currentSessionId, currentModel]);
 
-  const toggleModelDropdown = useCallback(() => setModelDropdownOpen(prev => !prev), []);
-  const closeModelDropdown = useCallback(() => setModelDropdownOpen(false), []);
   const selectModel = useCallback((model: string) => {
     setCurrentModel(model);
     localStorage.setItem('selected-model', model);
-    setModelDropdownOpen(false);
   }, []);
 
   const newSession = useCallback(() => {
@@ -149,9 +128,7 @@ export function App() {
     wsClient.send('session:new', {});
   }, []);
 
-  const clearApproval = useCallback(() => {
-    setApprovalData(null);
-  }, []);
+  const clearApproval = useCallback(() => setApprovalData(null), []);
 
   const interruptTask = useCallback(() => {
     wsClient.send('task:cancel', { session_id: currentSessionId });
@@ -161,8 +138,7 @@ export function App() {
   const ctx: AppContextType = {
     wsStatus, messages, statusHistory, approvalData, clearApproval,
     currentSessionId, currentModel, availableModels,
-    modelDropdownOpen, toggleModelDropdown, closeModelDropdown, selectModel,
-    sendMessage, newSession, capabilitiesReady,
+    selectModel, sendMessage, newSession, capabilitiesReady,
     showSettings, setShowSettings, showHistory, setShowHistory,
     scrollToBottomRef, isExecuting, interruptTask,
   };

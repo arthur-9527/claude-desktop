@@ -203,48 +203,6 @@ class SessionStore:
             )
             return False
 
-    def rename_session(self, session_id: str, name: str) -> bool:
-        """重命名会话
-
-        Args:
-            session_id: 会话 ID
-            name: 新名称
-
-        Returns:
-            是否成功
-        """
-        try:
-            self._db.conn.execute(
-                "UPDATE sessions SET custom_title = ? WHERE session_id = ?",
-                (name, session_id),
-            )
-            self._db.conn.commit()
-            return True
-        except Exception as e:
-            logger.error(f"[SessionStore] rename_session 失败: {e}")
-            return False
-
-    def tag_session(self, session_id: str, tag: str) -> bool:
-        """标记会话
-
-        Args:
-            session_id: 会话 ID
-            tag: 标签
-
-        Returns:
-            是否成功
-        """
-        try:
-            self._db.conn.execute(
-                "UPDATE sessions SET tag = ? WHERE session_id = ?",
-                (tag, session_id),
-            )
-            self._db.conn.commit()
-            return True
-        except Exception as e:
-            logger.error(f"[SessionStore] tag_session 失败: {e}")
-            return False
-
     # ===== Message CRUD =====
 
     def save_message(

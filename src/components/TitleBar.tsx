@@ -1,6 +1,6 @@
 import React from 'react';
 import { IconSparkles, IconClock, IconSettings, IconMinus } from '@tabler/icons-react';
-import { useApp } from '../App';
+import { useApp } from '../context/AppContext';
 
 export function TitleBar() {
   const {
@@ -38,7 +38,7 @@ export function TitleBar() {
         <button className={`header-btn ${showSettings ? 'active' : ''}`} title="设置" onClick={() => setShowSettings(!showSettings)}>
           <IconSettings size={14} stroke={1.5} />
         </button>
-        <button className="header-btn" title="最小化到托盘 (Alt+L)" onClick={() => (window as any).electronAPI?.toggleWindow()}>
+        <button className="header-btn" title="最小化到托盘 (Alt+L)" onClick={() => window.electronAPI?.toggleWindow()}>
           <IconMinus size={14} stroke={1.5} />
         </button>
       </div>

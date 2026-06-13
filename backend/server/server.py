@@ -126,14 +126,7 @@ class BackendServer:
         else:
             # 没有指定任务/会话，尝试取消任意运行中的任务
             logger.info("[BackendServer] 收到取消请求（无指定）")
-            async with agent._clients_lock:
-                for sid, client in list(agent._session_clients.items()):
-                    if client.is_running:
-                        tid = client.current_task_id
-                        if tid:
-                            await agent.cancel_task(tid)
-                            return
-            logger.info("[BackendServer] 没有运行中的任务可取消")
+            await agent.cancel_all_tasks()
 
     # ===== 生命周期 =====
 

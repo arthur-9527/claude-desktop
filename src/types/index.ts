@@ -59,9 +59,6 @@ export interface AppContextType {
   currentSessionId: string | null;
   currentModel: string;
   availableModels: string[];
-  modelDropdownOpen: boolean;
-  toggleModelDropdown: () => void;
-  closeModelDropdown: () => void;
   selectModel: (model: string) => void;
   sendMessage: (text: string, images: ImageAttachment[], files: File[]) => void;
   newSession: () => void;

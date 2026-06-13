@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { IconSparkles, IconMessageDots } from '@tabler/icons-react';
 import { marked } from 'marked';
-import { useApp } from '../App';
+import { useApp } from '../context/AppContext';
 import type { Message } from '../types';
 
 export function MessagesArea() {
@@ -121,7 +121,7 @@ function MessageBubble({ msg }: { msg: Message }) {
         )}
         {msg.panelHtml && msg.panelHtml.html && (
           <button className="view-html-btn" onClick={() => {
-            (window as any).electronAPI?.openHtmlPopup((msg.panelHtml as any).html);
+            window.electronAPI?.openHtmlPopup?.((msg.panelHtml as any).html);
           }}>
             查看页面
           </button>
@@ -141,7 +141,7 @@ function requestImageView(imageId: string): void {
       const fmt = imgEl.src.match(/data:image\/(\w+);/)?.[1] || 'jpeg';
       const w = parseInt(imgEl.dataset.width || '0');
       const h = parseInt(imgEl.dataset.height || '0');
-      (window as any).electronAPI?.openImagePopup?.({ base64: imgEl.dataset.base64, format: fmt, width: w, height: h });
+      window.electronAPI?.openImagePopup?.({ base64: imgEl.dataset.base64, format: fmt, width: w, height: h });
       return;
     }
     if (imgEl.src) {
@@ -151,7 +151,7 @@ function requestImageView(imageId: string): void {
         const fmt = fmtMatch ? fmtMatch[1] : 'webp';
         const w = parseInt(imgEl.dataset.width || '0');
         const h = parseInt(imgEl.dataset.height || '0');
-        (window as any).electronAPI?.openImagePopup?.({ base64: parts[1], format: fmt, width: w, height: h });
+        window.electronAPI?.openImagePopup?.({ base64: parts[1], format: fmt, width: w, height: h });
       }
     }
   }

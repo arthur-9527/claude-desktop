@@ -178,6 +178,16 @@ class TaskAgent:
 
         logger.info("[TaskAgent] 已停止")
     
+    async def cancel_all_tasks(self) -> None:
+        """取消所有运行中的任务（公共方法，供 server 层调用）"""
+        async with self._clients_lock:
+            for sid, client in list(self._session_clients.items()):
+                if client.is_running:
+                    tid = client.current_task_id
+                    if tid:
+                        await self.cancel_task(tid)
+                        return
+
     async def _disconnect_all_clients(self) -> None:
         """断开所有客户端连接"""
         async with self._clients_lock:

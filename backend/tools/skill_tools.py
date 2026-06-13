@@ -18,7 +18,6 @@ from loguru import logger
 from backend.services.skill_loader import (
     load_skill_content,
     load_skill_file,
-    format_skills_prompt,
 )
 from backend.services.skill_manager import get_skill_manager_safe
 
@@ -238,22 +237,3 @@ async def skill_view_handler(args: dict) -> dict:
     return {
         "content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}]
     }
-
-
-# ===== 构建 prompt 片段 =====
-
-def build_skills_system_prompt() -> str:
-    """构建 skills 系统提示（启动时注入）
-    
-    在 system prompt 中列出所有可用的 skills，
-    让 LLM 知道有哪些 skills 可以用。
-    
-    Returns:
-        prompt 文本
-    """
-    # 只列出已启用的 skills
-    skills = _get_manager_skills()
-    if not skills:
-        return ""
-    
-    return format_skills_prompt(skills)

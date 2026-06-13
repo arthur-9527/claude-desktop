@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { IconClock, IconX } from '@tabler/icons-react';
-import { useApp } from '../App';
+import { useApp } from '../context/AppContext';
 import { wsClient } from '../ws-client';
 
 interface SessionInfo {

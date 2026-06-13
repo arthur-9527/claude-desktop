@@ -195,39 +195,37 @@ class ImageCache:
 
         return True
 
-    def get(self, image_id: str) -> Optional[Dict[str, Any]]:
-        """获取缓存图片（内存 → DB 回退）
+    def _get_memory_entry(self, image_id: str) -> Optional[Any]:
+        """获取未过期的内存缓存条目（公共模式提取）
 
-        优先从内存缓存读取；未命中时从数据库加载并回填内存。
-
-        Args:
-            image_id: 图片 ID
-
-        Returns:
-            图片数据字典或 None
+        三方法 get/get_thumbnail/get_full 共享的内存检查 + TTL 逻辑。
         """
         cached = self._store.get(image_id)
         if cached is not None:
-            # 检查过期
             if time.time() - cached.created_at > self._ttl_seconds:
                 self.delete(image_id)
-            else:
-                return {
-                    "image_id": cached.image_id,
-                    "base64_data": cached.base64_data,
-                    "width": cached.width,
-                    "height": cached.height,
-                    "thumbnail": cached.thumbnail,
-                    "format": cached.format,
-                }
+                return None
+        return cached
 
-        # 内存未命中 → 从数据库加载
+    def get(self, image_id: str) -> Optional[Dict[str, Any]]:
+        """获取缓存图片（内存 → DB 回退）"""
+        cached = self._get_memory_entry(image_id)
+        if cached is not None:
+            return {
+                "image_id": cached.image_id,
+                "base64_data": cached.base64_data,
+                "width": cached.width,
+                "height": cached.height,
+                "thumbnail": cached.thumbnail,
+                "format": cached.format,
+            }
+
+        # 内存未命中 → 从数据库加载并回填
         try:
             from backend.database.image_store import get_image_store
             store = get_image_store()
             row = store.get(image_id)
             if row is not None:
-                # 回填内存缓存
                 self.set(
                     image_id=row["image_id"],
                     base64_data=row["base64_data"],
@@ -244,24 +242,11 @@ class ImageCache:
         return None
 
     def get_thumbnail(self, image_id: str) -> Optional[str]:
-        """获取缩略图（内存 → DB 回退）
-
-        优先从内存缓存读取；未命中时从数据库加载缩略图。
-
-        Args:
-            image_id: 图片 ID
-
-        Returns:
-            缩略图 Base64 或 None
-        """
-        cached = self._store.get(image_id)
+        """获取缩略图（内存 → DB 回退）"""
+        cached = self._get_memory_entry(image_id)
         if cached is not None:
-            if time.time() - cached.created_at > self._ttl_seconds:
-                self.delete(image_id)
-            else:
-                return cached.thumbnail
+            return cached.thumbnail
 
-        # 内存未命中 → 从数据库加载缩略图
         try:
             from backend.database.image_store import get_image_store
             store = get_image_store()
@@ -275,24 +260,11 @@ class ImageCache:
         return None
 
     def get_full(self, image_id: str) -> Optional[str]:
-        """获取原图 Base64（内存 → DB 回退）
-
-        优先从内存缓存读取；未命中时从数据库加载原图并回填内存。
-
-        Args:
-            image_id: 图片 ID
-
-        Returns:
-            原图 Base64 或 None
-        """
-        cached = self._store.get(image_id)
+        """获取原图 Base64（内存 → DB 回退）"""
+        cached = self._get_memory_entry(image_id)
         if cached is not None:
-            if time.time() - cached.created_at > self._ttl_seconds:
-                self.delete(image_id)
-            else:
-                return cached.base64_data
+            return cached.base64_data
 
-        # 内存未命中 → 从数据库加载完整数据
         try:
             from backend.database.image_store import get_image_store
             store = get_image_store()

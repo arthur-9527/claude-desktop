@@ -45,8 +45,6 @@ from backend.core.models import (
 from backend.core.config import (
     TaskAgentConfig,
     get_config,
-    reload_config,
-    set_config,
 )
 
 # 钩子
@@ -69,7 +67,6 @@ __all__ = [
     # Config
     "TaskAgentConfig",
     "get_config",
-    "set_config",
     # Hooks
     "AgentHook",
     "LoggingHook",
