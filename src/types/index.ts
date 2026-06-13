@@ -64,7 +64,6 @@ export interface AppContextType {
   closeModelDropdown: () => void;
   selectModel: (model: string) => void;
   sendMessage: (text: string, images: ImageAttachment[], files: File[]) => void;
-  handleQuickCommand: (cmd: string) => void;
   newSession: () => void;
   capabilitiesReady: boolean;
   isExecuting: boolean;

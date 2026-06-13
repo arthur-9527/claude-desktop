@@ -132,16 +132,6 @@ export function App() {
     if (!sent) setStatusHistory(['⚠️ 未连接到后端，请检查后端是否运行']);
   }, [currentSessionId, currentModel]);
 
-  const handleQuickCommand = useCallback((cmd: string) => {
-    const el = document.getElementById('message-input') as HTMLTextAreaElement | null;
-    if (el) {
-      el.value = cmd;
-      el.focus();
-      el.style.height = 'auto';
-      el.style.height = Math.min(el.scrollHeight, 120) + 'px';
-    }
-  }, []);
-
   const toggleModelDropdown = useCallback(() => setModelDropdownOpen(prev => !prev), []);
   const closeModelDropdown = useCallback(() => setModelDropdownOpen(false), []);
   const selectModel = useCallback((model: string) => {
@@ -172,7 +162,7 @@ export function App() {
     wsStatus, messages, statusHistory, approvalData, clearApproval,
     currentSessionId, currentModel, availableModels,
     modelDropdownOpen, toggleModelDropdown, closeModelDropdown, selectModel,
-    sendMessage, handleQuickCommand, newSession, capabilitiesReady,
+    sendMessage, newSession, capabilitiesReady,
     showSettings, setShowSettings, showHistory, setShowHistory,
     scrollToBottomRef, isExecuting, interruptTask,
   };

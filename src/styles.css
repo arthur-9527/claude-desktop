@@ -269,41 +269,6 @@
       align-items: center;
     }
 
-    /* ===== 快捷指令栏 ===== */
-    .quick-commands {
-      height: 44px;
-      overflow-x: auto;
-      overflow-y: hidden;
-      white-space: nowrap;
-      padding: 0 12px;
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      background: #0D0D10;
-      border-top: 1px solid rgba(255, 255, 255, 0.06);
-      flex-shrink: 0;
-    }
-
-    .quick-commands::-webkit-scrollbar {
-      height: 0;
-    }
-
-    .quick-cmd-btn {
-      padding: 6px 13px;
-      border: 0.5px solid rgba(108, 99, 212, 0.3);
-      border-radius: 12px;
-      background: rgba(108, 99, 212, 0.1);
-      color: #A89EE8;
-      font-size: 12px;
-      font-weight: 500;
-      cursor: pointer;
-      white-space: nowrap;
-      transition: background 120ms ease, border-color 120ms ease;
-      font-family: inherit;
-      flex-shrink: 0;
-    }
-
-    .quick-cmd-btn:hover {
       background: rgba(108, 99, 212, 0.2);
       border-color: rgba(108, 99, 212, 0.5);
     }

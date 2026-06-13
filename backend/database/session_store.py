@@ -787,6 +787,89 @@ class SessionStore:
             logger.error(f"[SessionStore] sync_session_from_sdk 失败: {e}")
             return False
 
+    # ===== 批量查询优化（避免 N+1） =====
+
+    def search_messages_across_sessions(
+        self,
+        query: str,
+        limit: int = 50,
+        sessions_limit: int = 50,
+    ) -> List[Dict[str, Any]]:
+        """跨会话搜索消息内容（单次 JOIN 查询，避免 N+1）
+
+        Args:
+            query: 搜索关键词
+            limit: 最大返回结果数
+            sessions_limit: 搜索的会话数上限
+
+        Returns:
+            匹配的消息列表，每项包含 session_id, message_type, role, content, turn_index, created_at
+        """
+        try:
+            rows = self._db.conn.execute(
+                """
+                SELECT m.session_id, m.type, m.role, m.content, m.turn_index, m.created_at
+                FROM messages m
+                INNER JOIN (
+                    SELECT session_id FROM sessions
+                    WHERE is_active = 1
+                    ORDER BY last_modified DESC
+                    LIMIT ?
+                ) s ON m.session_id = s.session_id
+                WHERE m.content LIKE ?
+                ORDER BY m.created_at DESC
+                LIMIT ?
+                """,
+                (sessions_limit, f"%{query}%", limit),
+            ).fetchall()
+            return [dict(row) for row in rows]
+        except Exception as e:
+            logger.error(f"[SessionStore] search_messages_across_sessions 失败: {e}")
+            return []
+
+    def batch_get_content_summaries(
+        self,
+        session_ids: List[str],
+    ) -> Dict[str, dict]:
+        """批量获取多个会话的内容摘要（单次 IN 查询，避免 N+1）
+
+        Args:
+            session_ids: 会话 ID 列表
+
+        Returns:
+            {session_id: {summaries, extracted_count, message_count}}
+        """
+        if not session_ids:
+            return {}
+        try:
+            placeholders = ",".join("?" for _ in session_ids)
+            rows = self._db.conn.execute(
+                f"""
+                SELECT session_id, content_summary, extracted_count, message_count
+                FROM sessions
+                WHERE session_id IN ({placeholders}) AND is_active = 1
+                """,
+                session_ids,
+            ).fetchall()
+
+            result = {}
+            for row in rows:
+                summary = json.loads(row["content_summary"]) if row["content_summary"] else {}
+                if isinstance(summary, str):
+                    try:
+                        summary = json.loads(summary)
+                    except json.JSONDecodeError:
+                        summary = {}
+                result[row["session_id"]] = {
+                    "summaries": summary.get("summaries", []),
+                    "extracted_count": row["extracted_count"],
+                    "message_count": row["message_count"],
+                }
+            return result
+        except Exception as e:
+            logger.error(f"[SessionStore] batch_get_content_summaries 失败: {e}")
+            return {}
+
 
 # ===== 全局实例 =====
 

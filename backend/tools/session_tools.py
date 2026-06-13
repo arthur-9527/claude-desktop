@@ -232,10 +232,14 @@ async def _handle_list_sessions(args: dict) -> dict:
     store = get_session_store()
     sessions = store.list_sessions(limit=limit * 2, offset=offset)  # 多取一些用于筛选
 
+    # 批量获取 content_summary（单次 SQL 查询，消除 N+1）
+    session_ids = [s["session_id"] for s in sessions]
+    summaries = store.batch_get_content_summaries(session_ids)
+
     results = []
     for session in sessions:
         session_id = session["session_id"]
-        summary = store.get_content_summary(session_id)
+        summary = summaries.get(session_id, {"summaries": [], "extracted_count": 0, "message_count": 0})
 
         entry = {
             "session_id": session_id,
@@ -290,30 +294,23 @@ async def _handle_search_content(args: dict) -> dict:
         })
 
     store = get_session_store()
-    sessions = store.list_sessions(limit=50)
+    # 使用单次 JOIN 查询替代 N+1 逐会话查询
+    matches = store.search_messages_across_sessions(
+        query=query,
+        limit=limit,
+        sessions_limit=50,
+    )
 
     results = []
-    for session in sessions:
-        session_id = session["session_id"]
-        # 搜索消息内容
-        messages = store.get_messages(session_id, limit=500)
-
-        for msg in messages:
-            content = msg.get("content", "")
-            if query.lower() in content.lower():
-                results.append({
-                    "session_id": session_id,
-                    "message_type": msg.get("type"),
-                    "role": msg.get("role"),
-                    "content_preview": content[:300],
-                    "turn_index": msg.get("turn_index"),
-                    "created_at": msg.get("created_at"),
-                })
-                if len(results) >= limit:
-                    break
-
-        if len(results) >= limit:
-            break
+    for msg in matches:
+        results.append({
+            "session_id": msg["session_id"],
+            "message_type": msg.get("type"),
+            "role": msg.get("role"),
+            "content_preview": msg.get("content", "")[:300],
+            "turn_index": msg.get("turn_index"),
+            "created_at": msg.get("created_at"),
+        })
 
     return _text_response({
         "success": True,

@@ -7,6 +7,7 @@
 
 import asyncio
 import json
+import time
 from typing import Optional, Dict, Any, Tuple
 from loguru import logger
 
@@ -69,7 +70,7 @@ class DesktopClient:
                 "type": action_type,
                 "data": payload,
                 "requestId": request_id,
-                "timestamp": __import__("time").time(),
+                "timestamp": time.time(),
             }, ensure_ascii=False)
 
             logger.info(f"[🖥️ DesktopClient] 📤 → WS broadcast: type={action_type}, requestId={request_id}, payload_keys={list(payload.keys())}")

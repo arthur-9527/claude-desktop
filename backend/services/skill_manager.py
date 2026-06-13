@@ -539,6 +539,67 @@ class SkillManager:
             result.append(item)
         return result
 
+    # ===== 前端请求处理（供 ws_manager 委托调用）=====
+
+    def handle_toggle(self, cat_name: str, enabled: bool) -> Dict[str, Any]:
+        """处理 category 启用/禁用切换，封装完整业务逻辑
+
+        Returns:
+            {"success": True, "name": str, "enabled": bool, "service_result": dict|None}
+        """
+        self.set_category_enabled(cat_name, enabled)
+
+        result: Dict[str, Any] = {
+            "name": cat_name,
+            "enabled": enabled,
+            "success": True,
+        }
+
+        if self.is_service_category(cat_name):
+            if enabled:
+                sr = self.start_service(cat_name)
+            else:
+                sr = self.stop_service(cat_name)
+            result["service_result"] = sr
+
+        return result
+
+    def handle_start_service(self, cat_name: str, config: Dict[str, Any]) -> Dict[str, Any]:
+        """处理启动服务请求，封装完整业务逻辑
+
+        Returns:
+            {"success": bool, "name": str, "message": str, ...}
+        """
+        # 更新配置（端口等）
+        for key, value in config.items():
+            self.set_category_config_value(cat_name, key, value)
+
+        result = self.start_service(cat_name)
+
+        if result.get("success"):
+            self.set_category_enabled(cat_name, True)
+
+        return {
+            "name": cat_name,
+            **result,
+        }
+
+    def handle_stop_service(self, cat_name: str) -> Dict[str, Any]:
+        """处理停止服务请求，封装完整业务逻辑
+
+        Returns:
+            {"success": bool, "name": str, "message": str, ...}
+        """
+        result = self.stop_service(cat_name)
+
+        if result.get("success"):
+            self.set_category_enabled(cat_name, False)
+
+        return {
+            "name": cat_name,
+            **result,
+        }
+
     # ===== 清理 =====
 
     def cleanup(self) -> None:

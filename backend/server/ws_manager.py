@@ -7,6 +7,7 @@ WebSocket 管理器
 
 import asyncio
 import json
+import time
 from typing import Set, Optional, Callable, Dict, Any
 from loguru import logger
 
@@ -442,249 +443,126 @@ class AgentWSManager:
         except Exception as e:
             logger.exception(f"[AgentWSManager] 消息处理异常: {e}")
 
-    # ===== Skills 通用消息处理 =====
+    # ===== Skills 消息处理（业务逻辑委托给 SkillManager）=====
+
+    def _ensure_skill_manager(self):
+        """获取或初始化 SkillManager（供所有 skills handler 复用）"""
+        manager = get_skill_manager_safe()
+        if not manager:
+            config = get_config()
+            init_skill_manager(
+                skills_dir=config.skills_dir_path,
+                config_dir=config.claude_dir_path,
+            )
+            manager = get_skill_manager()
+        return manager
+
+    async def _broadcast_json(self, msg_type: str, data: dict, log_msg: str = "") -> None:
+        """统一的广播辅助方法"""
+        response = json.dumps({
+            "type": msg_type,
+            "data": data,
+            "timestamp": time.time(),
+        }, ensure_ascii=False)
+        for ws in self._connections:
+            try:
+                await ws.send(response)
+            except Exception as e:
+                logger.warning(f"[AgentWSManager] {msg_type} 发送失败: {e}")
+        if log_msg:
+            logger.info(log_msg)
 
     async def _handle_skills_list(self) -> None:
-        """处理 skills 列表请求
-        
-        返回所有 categories 的元数据、配置状态和运行时状态。
-        前端根据此信息动态渲染设置面板。
-        """
+        """处理 skills 列表请求"""
         try:
-            manager = get_skill_manager_safe()
-            if not manager:
-                config = get_config()
-                init_skill_manager(
-                    skills_dir=config.skills_dir_path,
-                    config_dir=config.claude_dir_path,
-                )
-                manager = get_skill_manager()
-
+            manager = self._ensure_skill_manager()
             categories = manager.get_categories_with_status()
-
-            response = json.dumps({
-                "type": MessageType.SKILLS_LIST,
-                "data": {"skills": categories},
-                "timestamp": __import__("time").time(),
-            }, ensure_ascii=False)
-            for ws in self._connections:
-                try:
-                    await ws.send(response)
-                except Exception as e:
-                    logger.warning(f"[AgentWSManager] skills list 发送失败: {e}")
-
-            logger.info(f"[WS] 📤 categories 列表: {len(categories)} 个")
+            await self._broadcast_json(
+                MessageType.SKILLS_LIST,
+                {"skills": categories},
+                f"[WS] 📤 categories 列表: {len(categories)} 个",
+            )
         except Exception as e:
             logger.exception(f"[WS] categories 列表获取失败: {e}")
 
     async def _handle_skills_toggle(self, data: dict) -> None:
-        """处理 category 启用/禁用
-        
-        Args:
-            data: {"name": str, "enabled": bool}
-        """
+        """处理 category 启用/禁用"""
         try:
             cat_name = data.get("name", "")
             enabled = data.get("enabled", False)
-
             if not cat_name:
                 logger.warning("[WS] skills:toggle 缺少 name 参数")
                 return
 
-            manager = get_skill_manager_safe()
-            if not manager:
-                logger.warning("[WS] SkillManager 未初始化")
-                return
-
+            manager = self._ensure_skill_manager()
             logger.info(f"[WS] 🔄 skills:toggle: {cat_name} → {'启用' if enabled else '禁用'}")
+            response_data = manager.handle_toggle(cat_name, enabled)
 
-            # 更新配置
-            manager.set_category_enabled(cat_name, enabled)
-
-            # 构建响应数据
-            response_data = {
-                "name": cat_name,
-                "enabled": enabled,
-                "success": True,
-            }
-
-            # 如果是服务型 category，同步启动/停止服务
-            if manager.is_service_category(cat_name):
-                if enabled:
-                    result = manager.start_service(cat_name)
-                else:
-                    result = manager.stop_service(cat_name)
-                response_data["service_result"] = result
-
-            # 发送响应到前端
-            response = json.dumps({
-                "type": MessageType.SKILLS_TOGGLE,
-                "data": response_data,
-                "timestamp": __import__("time").time(),
-            }, ensure_ascii=False)
-            for ws in self._connections:
-                try:
-                    await ws.send(response)
-                except Exception as e:
-                    logger.warning(f"[AgentWSManager] skills toggle 发送失败: {e}")
-
-            # 广播状态变化
+            await self._broadcast_json(MessageType.SKILLS_TOGGLE, response_data)
             await self._broadcast_skills_changed()
-
         except Exception as e:
             logger.exception(f"[WS] skills:toggle 处理失败: {e}")
 
     async def _handle_skills_config(self, data: dict) -> None:
-        """处理 category 配置更新
-        
-        Args:
-            data: {"name": str, "config": {"key": value, ...}}
-        """
+        """处理 category 配置更新"""
         try:
             cat_name = data.get("name", "")
             config = data.get("config", {})
-
             if not cat_name:
                 logger.warning("[WS] skills:config 缺少 name 参数")
                 return
 
-            manager = get_skill_manager_safe()
-            if not manager:
-                logger.warning("[WS] SkillManager 未初始化")
-                return
-
+            manager = self._ensure_skill_manager()
             logger.info(f"[WS] 🔧 skills:config: {cat_name}, config={config}")
-
             manager.set_category_config(cat_name, config)
-
-            response = json.dumps({
-                "type": MessageType.SKILLS_CONFIG,
-                "data": {"success": True, "name": cat_name},
-                "timestamp": __import__("time").time(),
-            }, ensure_ascii=False)
-            for ws in self._connections:
-                try:
-                    await ws.send(response)
-                except Exception as e:
-                    logger.warning(f"[AgentWSManager] skills config 发送失败: {e}")
-
+            await self._broadcast_json(MessageType.SKILLS_CONFIG, {"success": True, "name": cat_name})
         except Exception as e:
             logger.exception(f"[WS] skills:config 处理失败: {e}")
 
     async def _handle_skills_start(self, data: dict) -> None:
-        """处理启动服务型 category 请求
-        
-        Args:
-            data: {"name": str, "config": {"port": 8889, ...}}
-        """
+        """处理启动服务型 category 请求"""
         try:
             cat_name = data.get("name", "")
             cat_config = data.get("config", {})
-
             if not cat_name:
                 logger.warning("[WS] skills:start 缺少 name 参数")
                 return
 
-            manager = get_skill_manager_safe()
-            if not manager:
-                logger.warning("[WS] SkillManager 未初始化")
-                return
-
+            manager = self._ensure_skill_manager()
             if not manager.is_service_category(cat_name):
                 logger.warning(f"[WS] {cat_name} 不是服务型 category")
                 return
 
             logger.info(f"[WS] 🚀 skills:start: {cat_name}, config={cat_config}")
 
-            # 更新配置中的端口等参数
-            for key, value in cat_config.items():
-                manager.set_category_config_value(cat_name, key, value)
-
             # 发送"正在启动"状态
-            pending = json.dumps({
-                "type": MessageType.SKILLS_START,
-                "data": {
-                    "name": cat_name,
-                    "success": None,
-                    "message": "正在启动...",
-                },
-                "timestamp": __import__("time").time(),
-            }, ensure_ascii=False)
-            for ws in self._connections:
-                try:
-                    await ws.send(pending)
-                except Exception as e:
-                    logger.warning(f"[AgentWSManager] skills start pending 发送失败: {e}")
+            await self._broadcast_json(MessageType.SKILLS_START, {
+                "name": cat_name, "success": None, "message": "正在启动...",
+            })
 
-            result = manager.start_service(cat_name)
-
-            if result.get("success"):
-                manager.set_category_enabled(cat_name, True)
-
-            response = json.dumps({
-                "type": MessageType.SKILLS_START,
-                "data": {
-                    "name": cat_name,
-                    **result,
-                },
-                "timestamp": __import__("time").time(),
-            }, ensure_ascii=False)
-            for ws in self._connections:
-                try:
-                    await ws.send(response)
-                except Exception as e:
-                    logger.warning(f"[AgentWSManager] skills start 发送失败: {e}")
-
+            result = manager.handle_start_service(cat_name, cat_config)
+            await self._broadcast_json(MessageType.SKILLS_START, result)
             await self._broadcast_skills_changed()
-
         except Exception as e:
             logger.exception(f"[WS] skills:start 处理失败: {e}")
 
     async def _handle_skills_stop(self, data: dict) -> None:
-        """处理停止服务型 category 请求
-        
-        Args:
-            data: {"name": str}
-        """
+        """处理停止服务型 category 请求"""
         try:
             cat_name = data.get("name", "")
-
             if not cat_name:
                 logger.warning("[WS] skills:stop 缺少 name 参数")
                 return
 
-            manager = get_skill_manager_safe()
-            if not manager:
-                logger.warning("[WS] SkillManager 未初始化")
-                return
-
+            manager = self._ensure_skill_manager()
             if not manager.is_service_category(cat_name):
                 logger.warning(f"[WS] {cat_name} 不是服务型 category")
                 return
 
             logger.info(f"[WS] 🛑 skills:stop: {cat_name}")
-
-            result = manager.stop_service(cat_name)
-
-            if result.get("success"):
-                manager.set_category_enabled(cat_name, False)
-
-            response = json.dumps({
-                "type": MessageType.SKILLS_STOP,
-                "data": {
-                    "name": cat_name,
-                    **result,
-                },
-                "timestamp": __import__("time").time(),
-            }, ensure_ascii=False)
-            for ws in self._connections:
-                try:
-                    await ws.send(response)
-                except Exception as e:
-                    logger.warning(f"[AgentWSManager] skills stop 发送失败: {e}")
-
+            result = manager.handle_stop_service(cat_name)
+            await self._broadcast_json(MessageType.SKILLS_STOP, result)
             await self._broadcast_skills_changed()
-
         except Exception as e:
             logger.exception(f"[WS] skills:stop 处理失败: {e}")
 
@@ -694,21 +572,12 @@ class AgentWSManager:
             manager = get_skill_manager_safe()
             if not manager:
                 return
-
             categories = manager.get_categories_with_status()
-
-            response = json.dumps({
-                "type": MessageType.SKILLS_CHANGED,
-                "data": {"skills": categories},
-                "timestamp": __import__("time").time(),
-            }, ensure_ascii=False)
-            for ws in self._connections:
-                try:
-                    await ws.send(response)
-                except Exception as e:
-                    logger.warning(f"[AgentWSManager] skills changed 发送失败: {e}")
-
-            logger.info(f"[WS] 📤 skills 状态已广播")
+            await self._broadcast_json(
+                MessageType.SKILLS_CHANGED,
+                {"skills": categories},
+                "[WS] 📤 skills 状态已广播",
+            )
         except Exception as e:
             logger.warning(f"[AgentWSManager] skills changed 广播失败: {e}")
 
@@ -717,106 +586,46 @@ class AgentWSManager:
     async def _handle_skill_config_list(self) -> None:
         """处理获取所有需要配置的 skills 列表"""
         try:
-            manager = get_skill_manager_safe()
-            if not manager:
-                config = get_config()
-                init_skill_manager(
-                    skills_dir=config.skills_dir_path,
-                    config_dir=config.claude_dir_path,
-                )
-                manager = get_skill_manager()
-
+            manager = self._ensure_skill_manager()
             skills = manager.get_skills_with_config()
-
-            response = json.dumps({
-                "type": MessageType.SKILL_CONFIG_LIST,
-                "data": {"skills": skills},
-                "timestamp": __import__("time").time(),
-            }, ensure_ascii=False)
-            for ws in self._connections:
-                try:
-                    await ws.send(response)
-                except Exception as e:
-                    logger.warning(f"[AgentWSManager] skill config list 发送失败: {e}")
-
-            logger.info(f"[WS] 📤 技能配置列表: {len(skills)} 个")
+            await self._broadcast_json(
+                MessageType.SKILL_CONFIG_LIST,
+                {"skills": skills},
+                f"[WS] 📤 技能配置列表: {len(skills)} 个",
+            )
         except Exception as e:
             logger.exception(f"[WS] skill config list 获取失败: {e}")
 
     async def _handle_skill_config_get(self, data: dict) -> None:
-        """处理获取单个 skill 配置
-
-        Args:
-            data: {"name": str}
-        """
+        """处理获取单个 skill 配置"""
         try:
             skill_name = data.get("name", "")
             if not skill_name:
                 logger.warning("[WS] skill:config:get 缺少 name 参数")
                 return
-
-            manager = get_skill_manager_safe()
-            if not manager:
-                logger.warning("[WS] SkillManager 未初始化")
-                return
-
+            manager = self._ensure_skill_manager()
             config = manager.get_skill_config(skill_name)
-
-            response = json.dumps({
-                "type": MessageType.SKILL_CONFIG_GET,
-                "data": {
-                    "name": skill_name,
-                    "config": config,
-                },
-                "timestamp": __import__("time").time(),
-            }, ensure_ascii=False)
-            for ws in self._connections:
-                try:
-                    await ws.send(response)
-                except Exception as e:
-                    logger.warning(f"[AgentWSManager] skill config get 发送失败: {e}")
-
+            await self._broadcast_json(MessageType.SKILL_CONFIG_GET, {
+                "name": skill_name, "config": config,
+            })
             logger.info(f"[WS] 📤 技能配置: {skill_name}, config={config}")
         except Exception as e:
             logger.exception(f"[WS] skill:config:get 处理失败: {e}")
 
     async def _handle_skill_config_set(self, data: dict) -> None:
-        """处理设置单个 skill 配置
-
-        Args:
-            data: {"name": str, "config": {"key": value, ...}}
-        """
+        """处理设置单个 skill 配置"""
         try:
             skill_name = data.get("name", "")
             config = data.get("config", {})
-
             if not skill_name:
                 logger.warning("[WS] skill:config:set 缺少 name 参数")
                 return
-
-            manager = get_skill_manager_safe()
-            if not manager:
-                logger.warning("[WS] SkillManager 未初始化")
-                return
-
+            manager = self._ensure_skill_manager()
             logger.info(f"[WS] 💾 skill:config:set: {skill_name}, config={config}")
-
             manager.set_skill_config(skill_name, config)
-
-            response = json.dumps({
-                "type": MessageType.SKILL_CONFIG_SET,
-                "data": {
-                    "success": True,
-                    "name": skill_name,
-                },
-                "timestamp": __import__("time").time(),
-            }, ensure_ascii=False)
-            for ws in self._connections:
-                try:
-                    await ws.send(response)
-                except Exception as e:
-                    logger.warning(f"[AgentWSManager] skill config set 发送失败: {e}")
-
+            await self._broadcast_json(MessageType.SKILL_CONFIG_SET, {
+                "success": True, "name": skill_name,
+            })
             logger.info(f"[WS] ✅ 技能配置已保存: {skill_name}")
         except Exception as e:
             logger.exception(f"[WS] skill:config:set 处理失败: {e}")
