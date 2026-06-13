@@ -338,6 +338,23 @@
       font-weight: 400;
     }
 
+    .status-spinner {
+      display: inline-block;
+      width: 14px;
+      height: 14px;
+      margin-left: 8px;
+      border: 2px solid rgba(168, 158, 232, 0.2);
+      border-top-color: #A89EE8;
+      border-radius: 50%;
+      animation: statusSpin 0.7s linear infinite;
+      flex-shrink: 0;
+    }
+
+    @keyframes statusSpin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
     /* 审批栏 */
     .approval-bar {
       padding: 8px 12px;

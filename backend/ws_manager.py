@@ -129,20 +129,26 @@ class AgentWSManager:
         level: str,
         message: str,
         source: str = "agent",
+        status: str = "",
+        tool_name: str = "",
         extra: Optional[Dict[str, Any]] = None,
     ) -> None:
         """广播日志条目
-        
+
         Args:
             level: 日志级别 (debug, info, warning, error)
-            message: 日志消息
+            message: 前端直接渲染的展示文本（含 emoji）
             source: 来源 (agent, system, user)
+            status: 状态类型 (thinking, tool_use, tool_result, text, running, complete, error)
+            tool_name: 工具名称
             extra: 额外信息
         """
         msg = create_log_message(
             level=level,
             message=message,
             source=source,
+            status=status,
+            tool_name=tool_name,
             extra=extra,
         )
         await self.broadcast(msg)

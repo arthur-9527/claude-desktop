@@ -12,6 +12,7 @@ export function ProcessZone() {
       {processText && (
         <div className="status-line">
           <span className="status-text">{processText}</span>
+          <span className="status-spinner" />
         </div>
       )}
 

@@ -138,10 +138,12 @@ class TaskSubmitMessage:
 class LogEntryData:
     """日志条目数据"""
     level: str = "info"
-    message: str = ""
-    source: str = "agent"  # agent, system, user
+    message: str = ""         # 前端直接渲染的展示文本（含 emoji）
+    source: str = "agent"     # agent, system, user
+    status: str = ""          # thinking, tool_use, tool_result, text, running, complete, error
+    tool_name: str = ""       # 工具名称（仅 tool_use/tool_result 时有值）
     extra: Dict[str, Any] = field(default_factory=dict)
-    
+
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
 
@@ -220,6 +222,8 @@ def create_log_message(
     level: str,
     message: str,
     source: str = "agent",
+    status: str = "",
+    tool_name: str = "",
     extra: Optional[Dict[str, Any]] = None,
 ) -> str:
     """创建日志消息"""
@@ -227,6 +231,8 @@ def create_log_message(
         level=level,
         message=message,
         source=source,
+        status=status,
+        tool_name=tool_name,
         extra=extra or {},
     )
     msg = WSMessage(type=MessageType.LOG_ENTRY, data=data.to_dict())

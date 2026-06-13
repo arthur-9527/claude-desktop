@@ -20,7 +20,6 @@ WebSocket 消息推送钩子
 
 import asyncio
 import uuid
-import time
 from typing import Dict, Any, Optional, TYPE_CHECKING
 from loguru import logger
 
@@ -87,6 +86,86 @@ class WebSocketHook(AgentHook):
             f"export_panel_html={export_panel_html}"
         )
 
+    # ===== 工具名 → 展示文本映射 =====
+
+    _TOOL_LABEL_MAP: Dict[str, str] = {
+        # 文件操作
+        "read_file": "📖 正在读取文件...",
+        "write_to_file": "✏️ 正在写入文件...",
+        "replace_in_file": "✏️ 正在编辑文件...",
+        "search_files": "🔍 正在检索代码...",
+        "list_files": "📁 正在浏览目录...",
+        "list_code_definition_names": "🔬 正在分析代码结构...",
+        # 命令执行
+        "execute_command": "⚡ 正在执行命令...",
+        # 网络/搜索
+        "web_search": "🌐 正在检索网络内容...",
+        "web_fetch": "🌐 正在获取网页内容...",
+        # 交互
+        "ask_followup_question": "❓ 正在等待用户输入...",
+        "attempt_completion": "✅ 正在生成结果...",
+        "plan_mode_respond": "📋 正在规划方案...",
+        # 任务管理
+        "new_task": "🆕 正在创建子任务...",
+        # MCP
+        "use_mcp_tool": "🔌 正在调用外部工具...",
+        "access_mcp_resource": "🔌 正在访问外部资源...",
+        # 其他
+        "generate_explanation": "📝 正在生成解释...",
+        "load_mcp_documentation": "📚 正在加载文档...",
+    }
+
+    @staticmethod
+    def _format_tool_display(tool_name: str) -> str:
+        """将工具名转为前端直接渲染的展示文本（含 emoji）
+
+        处理 PascalCase（如 WebSearch → web_search）、MCP 前缀剥离等。
+        """
+        # 剥离 mcp__{server}__ 前缀
+        stripped = tool_name
+        mcp_match = tool_name.startswith("mcp__")
+        if mcp_match:
+            parts = tool_name.split("__", 2)
+            if len(parts) >= 3:
+                stripped = parts[2]
+
+        # 精确匹配
+        if stripped in WebSocketHook._TOOL_LABEL_MAP:
+            return WebSocketHook._TOOL_LABEL_MAP[stripped]
+
+        # CamelCase → snake_case（兼容 SDK PascalCase 工具名）
+        normalized = ""
+        for ch in stripped:
+            if ch.isupper() and normalized:
+                normalized += "_"
+            normalized += ch.lower()
+        if normalized in WebSocketHook._TOOL_LABEL_MAP:
+            return WebSocketHook._TOOL_LABEL_MAP[normalized]
+
+        # 按关键字回退
+        lower = stripped.lower()
+        if "screenshot" in lower:
+            return "📷 正在截取屏幕..."
+        if "screen" in lower:
+            return "🖥️ 正在获取屏幕信息..."
+        if "mouse" in lower:
+            return "🖱️ 正在操作鼠标..."
+        if "keyboard" in lower or "type" in lower:
+            return "⌨️ 正在输入..."
+        if "search" in lower or "web" in lower:
+            return "🔍 正在检索..."
+        if "file" in lower or "read" in lower or "write" in lower:
+            return "📁 正在操作文件..."
+        if "command" in lower or "execute" in lower:
+            return "⚡ 正在执行命令..."
+        if mcp_match:
+            # MCP 工具友好回退
+            server = parts[1] if len(parts) >= 3 else "external"
+            friendly = stripped.replace("_", " ")
+            return f"🔌 [{server}] {friendly}..."
+
+        return f"🔧 正在执行工具..."
+
     # ===== SDK can_use_tool 回调工厂 =====
 
     async def create_permission_handler(self) -> Callable:
@@ -122,12 +201,10 @@ class WebSocketHook(AgentHook):
                 logger.info(f"[WebSocketHook] 自动批准: {tool_name}")
                 await ws_manager.broadcast_log_entry(
                     level="info",
-                    message=f"Tool: {tool_name}",
+                    message=self._format_tool_display(tool_name),
                     source="agent",
-                    extra={
-                        "event_type": "tool_use",
-                        "tool_name": tool_name,
-                    },
+                    status="tool_use",
+                    tool_name=tool_name,
                 )
                 return PermissionResultAllow()
 
@@ -179,13 +256,10 @@ class WebSocketHook(AgentHook):
                     # 用户批准后立即通知前端"正在执行"
                     await ws_manager.broadcast_log_entry(
                         level="info",
-                        message=f"Tool: {tool_name}",
+                        message=self._format_tool_display(tool_name),
                         source="agent",
-                        extra={
-                            "task_id": getattr(self, "_current_task_id", None),
-                            "event_type": "tool_use",
-                            "tool_name": tool_name,
-                        },
+                        status="tool_use",
+                        tool_name=tool_name,
                     )
                     return PermissionResultAllow()
                 return PermissionResultDeny(
@@ -212,45 +286,41 @@ class WebSocketHook(AgentHook):
     async def on_task_start(self, task_id: str, prompt: str) -> None:
         """任务开始 - 打开日志窗口并推送日志"""
         self._current_task_id = task_id
-        
+
         logger.info(f"[🐍 Hook] 🚀 on_task_start: id={task_id[:8]}, prompt={prompt[:50]}...")
-        
+
         # ⭐ 打开 3D 场景日志窗口
         await self._ws_manager.broadcast_scene_log_show(
             position="top-right",
             opacity=0.8,
         )
         logger.info(f"[WebSocketHook] 日志窗口已打开: task_id={task_id[:8]}...")
-        
+
         # 推送任务开始日志
         await self._ws_manager.broadcast_log_entry(
             level="info",
-            message=f"任务开始: {task_id[:8]}... ({prompt[:50]}...)",
+            message="🚀 正在启动...",
             source="agent",
-            extra={"task_id": task_id, "prompt": prompt[:200]},
+            status="running",
         )
 
     async def on_task_complete(self, task_id: str, result: TaskResult) -> None:
         """任务完成 - 推送日志、HTML 面板，然后关闭日志窗口"""
         logger.info(f"[🐍 Hook] 🏁 on_task_complete: id={task_id[:8]}, success={result.success}, turns={result.num_turns}, duration={result.duration_ms:.0f}ms")
-        
+
         if result.success:
             await self._ws_manager.broadcast_log_entry(
                 level="info",
-                message=f"任务完成: {task_id[:8]}..., turns={result.num_turns}, duration={result.duration_ms:.0f}ms",
+                message=f"🎉 任务完成！({result.num_turns} turns, {result.duration_ms:.0f}ms)",
                 source="agent",
-                extra={
-                    "task_id": task_id,
-                    "turns": result.num_turns,
-                    "duration_ms": result.duration_ms,
-                },
+                status="complete",
             )
         else:
             await self._ws_manager.broadcast_log_entry(
                 level="error",
-                message=f"任务失败: {task_id[:8]}..., error={result.error}",
+                message=f"❌ 任务失败: {result.error}",
                 source="agent",
-                extra={"task_id": task_id, "error": result.error},
+                status="error",
             )
 
         # 推送 panel_html 为 html:show
@@ -268,21 +338,27 @@ class WebSocketHook(AgentHook):
     async def on_thinking(self, thinking: str) -> None:
         """思考过程 - 推送日志"""
         logger.info(f"[🐍 Hook] 💭 on_thinking: {thinking[:80]}...")
+        display = thinking[:60].strip()
+        if len(thinking) > 60:
+            display += "..."
         await self._ws_manager.broadcast_log_entry(
             level="debug",
-            message=f"Thinking: {thinking[:100]}...",
+            message=f"💭 {display}",
             source="agent",
-            extra={"task_id": self._current_task_id, "event_type": "thinking"},
+            status="thinking",
         )
 
     async def on_text(self, text: str) -> None:
         """文本输出 - 推送日志"""
         logger.info(f"[🐍 Hook] 💬 on_text: {text[:80]}...")
+        display = text[:60].strip()
+        if len(text) > 60:
+            display += "..."
         await self._ws_manager.broadcast_log_entry(
             level="info",
-            message=f"Output: {text[:200]}",
+            message=f"💬 {display}",
             source="agent",
-            extra={"task_id": self._current_task_id, "event_type": "text"},
+            status="text",
         )
 
     # ===== 工具调用审批 =====
@@ -293,88 +369,18 @@ class WebSocketHook(AgentHook):
         tool_input: Dict[str, Any],
         tool_id: str,
     ) -> bool:
-        """工具调用审批 - 发送审批请求到前端
+        """工具调用 - 推送工具执行进度到前端"""
+        logger.info(f"[🐍 Hook] 🔧 on_tool_use: {tool_name}, tool_id={tool_id[:8]}...")
 
-        流程：
-        1. 如果 auto_approve_tools=True，直接批准
-        2. 否则发送 approval:request 到前端
-        3. 创建 Future 等待用户响应
-        4. 超时自动拒绝
-
-        Returns:
-            bool: True 批准，False 拒绝
-        """
-        logger.info(f"[🐍 Hook] 🔧 on_tool_use: {tool_name}, auto_approve={self._auto_approve_tools}")
-        
-        # ⭐ 自动批准模式：跳过审批流程
-        if self._auto_approve_tools:
-            logger.info(
-                f"[WebSocketHook] 自动批准工具调用: {tool_name}, "
-                f"tool_id={tool_id[:8]}..."
-            )
-            # 推送工具使用进度日志，让前端显示工具调用状态
-            await self._ws_manager.broadcast_log_entry(
-                level="info",
-                message=f"Tool: {tool_name}",
-                source="agent",
-                extra={
-                    "task_id": self._current_task_id,
-                    "event_type": "tool_use",
-                    "tool_name": tool_name,
-                },
-            )
-            return True
-
-        # 生成审批 ID（使用 tool_id 作为关联）
-        approval_id = f"approval-{tool_id}"
-
-        # 创建等待 Future
-        future: asyncio.Future = asyncio.get_event_loop().create_future()
-        self._pending_approvals[approval_id] = future
-
-        logger.info(f"[🐍 Hook] 📤 发送审批请求到前端: {tool_name}")
-
-        # 发送审批请求
-        await self._ws_manager.broadcast_approval_request(
-            id=approval_id,
-            title=f"工具调用确认",
-            content=f"是否允许执行工具: {tool_name}？",
-            type="confirm",
-            timeout=self._approval_timeout,
-            metadata={
-                "task_id": self._current_task_id,
-                "tool_name": tool_name,
-                "tool_input": tool_input,
-                "tool_id": tool_id,
-            },
+        await self._ws_manager.broadcast_log_entry(
+            level="info",
+            message=self._format_tool_display(tool_name),
+            source="agent",
+            status="tool_use",
+            tool_name=tool_name,
         )
 
-        logger.info(
-            f"[WebSocketHook] 审批请求已发送: approval_id={approval_id}, "
-            f"tool={tool_name}"
-        )
-
-        # 等待用户响应或超时
-        try:
-            approved = await asyncio.wait_for(
-                future,
-                timeout=self._approval_timeout / 1000.0,
-            )
-            logger.info(
-                f"[🐍 Hook] ✅ 审批结果: {tool_name}, approved={approved}"
-            )
-            return approved
-        except asyncio.TimeoutError:
-            logger.warning(
-                f"[🐍 Hook] ⏰ 审批超时: {tool_name}，自动拒绝"
-            )
-            # 发送取消通知
-            await self._ws_manager.broadcast_approval_cancel(
-                id=approval_id,
-                reason="timeout",
-            )
-            self._pending_approvals.pop(approval_id, None)
-            return False
+        return True
 
     async def on_tool_result(
         self,
@@ -385,16 +391,13 @@ class WebSocketHook(AgentHook):
         """工具调用结果 - 推送日志"""
         result_str = str(tool_result)[:200]
         logger.info(f"[🐍 Hook] 📋 on_tool_result: {tool_name} -> {result_str[:80]}...")
+        friendly = tool_name.replace("_", " ")
         await self._ws_manager.broadcast_log_entry(
             level="info",
-            message=f"Tool Result: {tool_name} -> {result_str}",
+            message=f"✅ {friendly} 执行完毕",
             source="agent",
-            extra={
-                "task_id": self._current_task_id,
-                "event_type": "tool_result",
-                "tool_name": tool_name,
-                "tool_id": tool_id,
-            },
+            status="tool_result",
+            tool_name=tool_name,
         )
 
     # ===== 错误 =====
@@ -404,9 +407,9 @@ class WebSocketHook(AgentHook):
         logger.error(f"[🐍 Hook] ❌ on_error: {task_id[:8]}... - {error[:100]}")
         await self._ws_manager.broadcast_log_entry(
             level="error",
-            message=f"任务错误: {task_id[:8]}... - {error}",
+            message=f"❌ {error[:100]}",
             source="agent",
-            extra={"task_id": task_id, "error": error},
+            status="error",
         )
 
     # ===== 审批响应处理 =====

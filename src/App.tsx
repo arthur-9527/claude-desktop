@@ -133,134 +133,13 @@ export function generateThumbnail(base64Data: string, maxSize = 240, quality = 0
 // Marked setup
 marked.setOptions({ breaks: true, gfm: true });
 
-// ===== 工具名称到友好提示的映射表 =====
-const TOOL_LABEL_MAP: Record<string, string> = {
-  // 文件操作
-  read_file: '📖 正在读取文件...',
-  write_to_file: '✏️ 正在写入文件...',
-  replace_in_file: '✏️ 正在编辑文件...',
-  search_files: '🔍 正在检索代码...',
-  list_files: '📁 正在浏览目录...',
-  list_code_definition_names: '🔬 正在分析代码结构...',
+// ===== 日志消息渲染：前端只负责展示后端发来的 message =====
 
-  // 命令执行
-  execute_command: '⚡ 正在执行命令...',
-
-  // 网络/搜索
-  web_search: '🌐 正在检索网络内容...',
-  web_fetch: '🌐 正在获取网页内容...',
-
-  // 交互
-  ask_followup_question: '❓ 正在等待用户输入...',
-  attempt_completion: '✅ 正在生成结果...',
-  plan_mode_respond: '📋 正在规划方案...',
-
-  // 任务管理
-  new_task: '🆕 正在创建子任务...',
-
-  // 桌面操作
-  desktop_screenshot: '📷 正在截取屏幕...',
-  desktop_screen_info: '🖥️ 正在获取屏幕信息...',
-  desktop_mouse_move: '🖱️ 正在移动鼠标...',
-  desktop_mouse_drag: '🖱️ 正在拖拽鼠标...',
-  desktop_mouse_scroll: '🖱️ 正在滚动鼠标...',
-  desktop_mouse_leftClick: '🖱️ 正在点击鼠标...',
-  desktop_mouse_rightClick: '🖱️ 正在右键点击...',
-  desktop_mouse_doubleClick: '🖱️ 正在双击鼠标...',
-  desktop_mouse_pressLeft: '🖱️ 正在按下鼠标...',
-  desktop_mouse_releaseLeft: '🖱️ 正在释放鼠标...',
-  desktop_mouse_position: '🖱️ 正在获取鼠标位置...',
-  desktop_keyboard_type: '⌨️ 正在输入文本...',
-  desktop_keyboard_hotkey: '⌨️ 正在按下快捷键...',
-  desktop_keyboard_press: '⌨️ 正在按下按键...',
-  desktop_keyboard_release: '⌨️ 正在释放按键...',
-
-  // MCP 工具
-  use_mcp_tool: '🔌 正在调用外部工具...',
-  access_mcp_resource: '🔌 正在访问外部资源...',
-
-  // 其他
-  generate_explanation: '📝 正在生成解释...',
-  load_mcp_documentation: '📚 正在加载文档...',
-};
-
-// 桌面工具前缀映射（批量匹配 desktop_xxx）
-const DESKTOP_PREFIX_MAP: Record<string, string> = {
-  'desktop_screenshot': '📷 正在截取屏幕...',
-  'desktop_screen_': '🖥️ 正在获取桌面信息...',
-  'desktop_mouse_': '🖱️ 正在操作鼠标...',
-  'desktop_keyboard_': '⌨️ 正在输入...',
-};
-
-// ===== 增强版日志格式化函数 =====
-function formatLogMessage(msg: string, extra?: Record<string, unknown>): string {
-  if (!msg) return '⏳ 处理中...';
-
-  // 优先使用 extra 中的 event_type 精确匹配
-  const eventType = extra?.event_type as string;
-  const toolName = extra?.tool_name as string;
-
-  // ========== 工具调用 ==========
-  if (eventType === 'tool_use' || (toolName && msg.startsWith('Tool:'))) {
-    if (toolName) {
-      // 剥离 mcp__{server}__ 前缀，获取实际工具名
-      // 例如: mcp__desktop__desktop_screenshot → desktop_screenshot
-      let strippedName = toolName;
-      const mcpMatch = toolName.match(/^mcp__\w+__/);
-      if (mcpMatch) {
-        strippedName = toolName.slice(mcpMatch[0].length);
-      }
-
-      // 精确匹配（用剥离后的名称）
-      if (TOOL_LABEL_MAP[strippedName]) return TOOL_LABEL_MAP[strippedName];
-      // 桌面工具前缀匹配
-      for (const [prefix, label] of Object.entries(DESKTOP_PREFIX_MAP)) {
-        if (strippedName.startsWith(prefix)) return label;
-      }
-      // MCP 工具友好回退: [服务器名] 工具名
-      if (mcpMatch) {
-        const serverPart = toolName.slice(4, -strippedName.length - 2); // mcp__{server}__
-        const friendlyName = strippedName.replace(/_/g, ' ');
-        return `🔌 [${serverPart}] ${friendlyName}...`;
-      }
-      // web_search 相关
-      if (toolName.includes('search') || toolName.includes('web')) return '🔍 正在检索...';
-    }
-    return '🔧 正在执行工具...';
-  }
-
-  // ========== 工具结果 ==========
-  if (eventType === 'tool_result' || msg.startsWith('Tool Result:')) {
-    if (toolName) {
-      // 剥离 mcp__ 前缀显示友好名称
-      const stripped = toolName.replace(/^mcp__\w+__/, '').replace(/_/g, ' ');
-      return `✅ ${stripped} 执行完毕`;
-    }
-    return '✅ 工具执行完毕';
-  }
-
-  // ========== 思考 ==========
-  if (eventType === 'thinking' || msg.toLowerCase().startsWith('thinking')) {
-    return '💭 正在思考...';
-  }
-
-  // ========== 文本输出 ==========
-  if (eventType === 'text' || msg.toLowerCase().startsWith('output')) {
-    const text = msg.replace(/^output:?\s*/i, '').slice(0, 60);
-    return `💬 ${text}${msg.length > 60 ? '...' : ''}`;
-  }
-
-  // ========== 生命周期 ==========
-  if (msg.includes('任务开始')) return '🚀 正在启动...';
-  if (msg.includes('任务完成') || msg.includes('执行完成')) return '🎉 任务完成！';
-  if (msg.includes('任务失败')) return '❌ 任务失败';
-  if (msg.includes('任务错误')) return '❌ 执行出错...';
-
-  // ========== 通用回退 ==========
-  if (msg.includes('错误') || msg.includes('error') || msg.includes('Error')) return '⚠️ 处理中...';
-
-  // 直接截取展示
-  return `${msg.slice(0, 50)}${msg.length > 50 ? '...' : ''}`;
+interface LogEntryData {
+  message?: string;
+  status?: string;
+  tool_name?: string;
+  [key: string]: unknown;
 }
 
 // ===== App Component =====
@@ -315,9 +194,8 @@ export function App() {
   useEffect(() => {
     const handlers: Array<[string, (data: Record<string, unknown>) => void]> = [
       ['log:entry', (data) => {
-        const msg = (data.message as string) || '';
-        const extra = data.extra as Record<string, unknown> | undefined;
-        setProcessText(formatLogMessage(msg, extra));
+        // 直接使用后端预格式化的 message（含 emoji）
+        setProcessText((data.message as string) || '');
       }],
       ['approval:request', (data) => {
         const metadata = (data.metadata as Record<string, unknown>) || {};

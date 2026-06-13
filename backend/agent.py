@@ -275,13 +275,13 @@ class SessionClient:
                                     f"name={block.name}, id={block.id[:20]}..., "
                                     f"input={tool_input_summary}"
                                 )
-                                # 权限审批已由 SDK can_use_tool 回调在前端处理完毕
-                                # 此处仅仅记录工具调用（不再手动调用 hooks.on_tool_use）
                                 tool_calls.append({
                                     "tool": block.name,
                                     "input": block.input,
                                     "id": block.id,
                                 })
+                                # 通知前端：工具正在执行（tool_use 事件，让前端显示工具状态）
+                                await self._hooks.on_tool_use(block.name, block.input, block.id)
                                 logger.info(f"[🔧 SessionClient] ✅ 工具已执行: {block.name}")
                             
                             elif isinstance(block, ToolResultBlock):
