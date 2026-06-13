@@ -1,8 +1,8 @@
 {
   "env": {
-    "ANTHROPIC_AUTH_TOKEN": "sk-dummy",
-    "ANTHROPIC_BASE_URL": "http://121.41.171.73:4000",
-    "ANTHROPIC_MODEL": "deepseek-v4-pro"
+    "ANTHROPIC_AUTH_TOKEN": "",
+    "ANTHROPIC_BASE_URL": "",
+    "ANTHROPIC_MODEL": ""
   },
   "taskAgent": {
     "enabled": true,
